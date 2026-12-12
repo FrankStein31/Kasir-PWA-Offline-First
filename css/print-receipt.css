@@ -1,0 +1,84 @@
+/* Layout cetak struk thermal 58mm & 80mm */
+@page {
+  margin: 0;
+}
+
+@media print {
+  html, body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+
+  #app-root,
+  #toast-container,
+  #modal-root {
+    display: none !important;
+  }
+
+  #print-receipt-root.print-only {
+    display: block !important;
+    width: 100%;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 11px;
+    line-height: 1.35;
+    color: #000000;
+  }
+
+  #print-receipt-root.paper-58mm .rcp-paper {
+    width: 58mm;
+    padding: 3mm 2mm;
+  }
+
+  #print-receipt-root.paper-80mm .rcp-paper {
+    width: 80mm;
+    padding: 4mm 3mm;
+  }
+
+  .rcp-header {
+    text-align: center;
+    margin-bottom: 4px;
+  }
+
+  .rcp-title {
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .rcp-sub {
+    font-size: 10px;
+  }
+
+  .rcp-divider {
+    border-top: 1px dashed #000000;
+    margin: 5px 0;
+  }
+
+  .rcp-item {
+    margin-bottom: 4px;
+  }
+
+  .rcp-item-name {
+    font-weight: 700;
+  }
+
+  .rcp-item-row,
+  .rcp-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .rcp-total {
+    font-weight: 700;
+    font-size: 12px;
+    margin-top: 2px;
+  }
+
+  .rcp-footer {
+    text-align: center;
+    font-size: 10px;
+    margin-top: 6px;
+  }
+}

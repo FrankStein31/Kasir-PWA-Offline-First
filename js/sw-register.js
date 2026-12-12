@@ -8,12 +8,17 @@
         deferredPrompt = e;
     });
 
+    global.isStandalonePwa = function () {
+        return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+            || window.navigator.standalone === true;
+    };
+
     global.triggerInstallPrompt = async function () {
         if (deferredPrompt) {
             deferredPrompt.prompt();
-            await deferredPrompt.userChoice;
+            const choice = await deferredPrompt.userChoice;
             deferredPrompt = null;
-            return true;
+            return choice && choice.outcome === 'accepted';
         }
         return false;
     };

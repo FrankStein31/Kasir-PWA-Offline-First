@@ -1,10 +1,12 @@
 /**
- * Aplikasi Kasir - Heidy (Offline-First PWA + MySQL Sync)
+ * Aplikasi Kasir - Heidy (Offline-First PWA + MySQL Sync + Bilingual ID/EN)
  */
 (function (global) {
     'use strict';
 
+    const APP_VERSION = (global.__KASIR_BOOTSTRAP__ && global.__KASIR_BOOTSTRAP__.appVersion) || '1.0.2';
     const { svg } = global.KasirIcons;
+    const { t, setLang, getLang } = global.KasirI18n;
     const { db, generateUlid, generateUuid, getPref, setPref } = global.KasirDB;
     const { request: apiRequest, upload: apiUpload } = global.KasirAPI;
     const Sync = global.KasirSync;
@@ -30,7 +32,11 @@
         kasirSearch: '',
         kasirCatFilter: 'all',
         produkSearch: '',
+        produkCatFilter: 'all',
+        satuanGrupFilter: 'all',
         riwayatSearch: '',
+        riwayatPeriod: 'weekly', // 'all' | 'weekly' | 'monthly'
+        riwayatMethod: 'all',    // 'all' | 'tunai' | 'qris' | 'transfer'
         metodeBayar: 'tunai',
         diskon: 0,
         jumlahBayar: '',
@@ -38,7 +44,8 @@
         isOnline: navigator.onLine,
         isSyncing: false,
         themePref: localStorage.getItem('kasir_theme') || 'auto',
-        chartInstance: null
+        chartInstance: null,
+        riwayatChartInstance: null
     };
 
     // =========================================================================
@@ -112,9 +119,11 @@
         if (!btn || btn.disabled) return;
         const originalHtml = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = '<span class="btn-spinner"></span><span>Memproses...</span>';
+        btn.innerHTML = `<span class="btn-spinner"></span><span>${escapeHtml(t('processing'))}</span>`;
         try {
             return await fn();
+        } catch (err) {
+            showToast(t('err_generic'), 'error');
         } finally {
             btn.disabled = false;
             btn.innerHTML = originalHtml;
@@ -168,13 +177,14 @@
     // Data & Sinkronisasi
     // =========================================================================
     async function loadLocalData() {
-        const [categories, units, products, transactions, pendingCount, savedSettings] = await Promise.all([
+        const [categories, units, products, transactions, pendingCount, savedSettings, savedLang] = await Promise.all([
             db.categories.orderBy('nama').toArray(),
             db.units.toArray(),
             db.products.orderBy('nama').toArray(),
             db.transactions.orderBy('tanggal').reverse().toArray(),
             Sync.getPendingCount(),
-            getPref('settings', null)
+            getPref('settings', null),
+            getPref('language', null)
         ]);
         state.categories = categories;
         state.units = units;
@@ -183,6 +193,9 @@
         state.pendingCount = pendingCount;
         if (savedSettings && typeof savedSettings === 'object') {
             state.settings = Object.assign({}, DEFAULT_SETTINGS, savedSettings);
+        }
+        if (savedLang) {
+            setLang(savedLang);
         }
     }
 
@@ -196,7 +209,7 @@
             await loadLocalData();
             renderApp();
             if (!silent && res.ok) {
-                showToast('Data berhasil disinkronkan dengan server.', 'success');
+                showToast(t('sync_done'), 'success');
             }
         } finally {
             state.isSyncing = false;
@@ -225,12 +238,12 @@
         pill.classList.remove('is-offline', 'is-pending');
         if (!state.isOnline) {
             pill.classList.add('is-offline');
-            pill.innerHTML = `<span class="status-dot"></span><span>Offline${state.pendingCount ? ` (${state.pendingCount})` : ''}</span>`;
+            pill.innerHTML = `<span class="status-dot"></span><span>${escapeHtml(t('status_offline'))}${state.pendingCount ? ` (${state.pendingCount})` : ''}</span>`;
         } else if (state.pendingCount > 0) {
             pill.classList.add('is-pending');
-            pill.innerHTML = `<span class="status-dot"></span><span>Antrean: ${state.pendingCount}</span>`;
+            pill.innerHTML = `<span class="status-dot"></span><span>${escapeHtml(t('status_queue'))}: ${state.pendingCount}</span>`;
         } else {
-            pill.innerHTML = `<span class="status-dot"></span><span>${state.isSyncing ? 'Menyinkronkan...' : 'Online'}</span>`;
+            pill.innerHTML = `<span class="status-dot"></span><span>${escapeHtml(state.isSyncing ? t('status_syncing') : t('status_online'))}</span>`;
         }
     }
 
@@ -257,14 +270,14 @@
                     </div>
                 </div>
                 <div class="header-actions">
-                    <button type="button" id="sync-status-pill" class="status-pill" data-action="sync-now" title="Sinkronkan data">
+                    <button type="button" id="sync-status-pill" class="status-pill" data-action="sync-now">
                         <span class="status-dot"></span>
-                        <span>Online</span>
+                        <span>${escapeHtml(t('status_online'))}</span>
                     </button>
-                    <button type="button" class="btn btn-icon" data-action="toggle-theme" aria-label="Ganti tema">
+                    <button type="button" class="btn btn-icon" data-action="toggle-theme" aria-label="Tema">
                         ${svg(isDark ? 'sun' : 'moon', 17)}
                     </button>
-                    <button type="button" class="btn btn-icon" data-action="open-settings" aria-label="Pengaturan">
+                    <button type="button" class="btn btn-icon" data-action="open-settings" aria-label="${escapeHtml(t('settings_title'))}">
                         ${svg('settings', 17)}
                     </button>
                 </div>
@@ -275,19 +288,19 @@
             <nav class="bottom-nav" aria-label="Navigasi utama">
                 <button type="button" class="nav-btn ${state.view === 'view-dashboard' ? 'active' : ''}" data-nav="view-dashboard">
                     ${svg('dashboard', 18)}
-                    <span>Dashboard</span>
+                    <span>${escapeHtml(t('nav_dashboard'))}</span>
                 </button>
                 <button type="button" class="nav-btn ${state.view === 'view-kasir' ? 'active' : ''}" data-nav="view-kasir">
                     ${svg('cashier', 18)}
-                    <span>Kasir${state.cart.length ? ` (${state.cart.length})` : ''}</span>
+                    <span>${escapeHtml(t('nav_kasir'))}${state.cart.length ? ` (${state.cart.length})` : ''}</span>
                 </button>
                 <button type="button" class="nav-btn ${state.view === 'view-produk' ? 'active' : ''}" data-nav="view-produk">
                     ${svg('box', 18)}
-                    <span>Produk</span>
+                    <span>${escapeHtml(t('nav_produk'))}</span>
                 </button>
                 <button type="button" class="nav-btn ${state.view === 'view-riwayat' ? 'active' : ''}" data-nav="view-riwayat">
                     ${svg('history', 18)}
-                    <span>Riwayat</span>
+                    <span>${escapeHtml(t('nav_riwayat'))}</span>
                 </button>
             </nav>
         `;
@@ -301,7 +314,7 @@
     }
 
     // =========================================================================
-    // View 1: Dashboard (Clean & Typographic per RULES.md 11.6)
+    // View 1: Dashboard
     // =========================================================================
     function renderDashboardView(container) {
         const today = todayISO();
@@ -317,26 +330,26 @@
         container.innerHTML = `
             <div class="kpi-grid">
                 <div class="neu-card kpi-card">
-                    <span class="kpi-label">Omzet Hari Ini</span>
+                    <span class="kpi-label">${escapeHtml(t('kpi_income_today'))}</span>
                     <span class="kpi-value accent">${formatRp(incomeToday)}</span>
                 </div>
                 <div class="neu-card kpi-card">
-                    <span class="kpi-label">Omzet Bulan Ini</span>
+                    <span class="kpi-label">${escapeHtml(t('kpi_income_month'))}</span>
                     <span class="kpi-value success">${formatRp(incomeMonth)}</span>
                 </div>
                 <div class="neu-card kpi-card">
-                    <span class="kpi-label">Transaksi Hari Ini</span>
-                    <span class="kpi-value">${txToday.length} nota</span>
+                    <span class="kpi-label">${escapeHtml(t('kpi_tx_today'))}</span>
+                    <span class="kpi-value">${txToday.length} ${escapeHtml(t('unit_nota'))}</span>
                 </div>
                 <div class="neu-card kpi-card">
-                    <span class="kpi-label">Stok Menipis</span>
-                    <span class="kpi-value ${lowStockProducts.length > 0 ? 'warning' : ''}">${lowStockProducts.length} produk</span>
+                    <span class="kpi-label">${escapeHtml(t('kpi_low_stock'))}</span>
+                    <span class="kpi-value ${lowStockProducts.length > 0 ? 'warning' : ''}">${lowStockProducts.length} ${escapeHtml(t('unit_produk'))}</span>
                 </div>
             </div>
 
             <div class="neu-card" style="margin-bottom: 12px;">
                 <div class="section-header">
-                    <h2 class="section-title">Grafik Pemasukan 7 Hari Terakhir</h2>
+                    <h2 class="section-title">${escapeHtml(t('chart_title'))}</h2>
                 </div>
                 <div class="chart-wrap">
                     <canvas id="income-chart"></canvas>
@@ -345,18 +358,18 @@
 
             <div class="neu-card">
                 <div class="section-header">
-                    <h2 class="section-title">Peringatan Stok Menipis</h2>
+                    <h2 class="section-title">${escapeHtml(t('low_stock_title'))}</h2>
                 </div>
                 ${lowStockProducts.length === 0
-                    ? '<div class="empty-state">Semua stok produk dalam kondisi aman.</div>'
+                    ? `<div class="empty-state">${escapeHtml(t('low_stock_empty'))}</div>`
                     : `<div class="list-stack">
                         ${lowStockProducts.slice(0, 8).map((p) => `
                             <div class="neu-card-in item-card">
                                 <div class="item-info">
                                     <div class="item-title">${escapeHtml(p.nama)}</div>
-                                    <div class="item-meta">Minimum: ${formatQty(p.stok_minimum)} ${escapeHtml(p.satuan_kode || '')}</div>
+                                    <div class="item-meta">${escapeHtml(t('low_stock_min'))}: ${formatQty(p.stok_minimum)} ${escapeHtml(p.satuan_kode || '')}</div>
                                 </div>
-                                <span class="badge badge-danger">Sisa ${formatQty(p.stok)} ${escapeHtml(p.satuan_kode || '')}</span>
+                                <span class="badge badge-danger">${escapeHtml(t('low_stock_left'))} ${formatQty(p.stok)} ${escapeHtml(p.satuan_kode || '')}</span>
                             </div>
                         `).join('')}
                     </div>`
@@ -400,7 +413,7 @@
             data: {
                 labels,
                 datasets: [{
-                    label: 'Omzet',
+                    label: t('chart_label'),
                     data: values,
                     backgroundColor: isDark ? 'rgba(56, 189, 248, 0.72)' : 'rgba(14, 165, 233, 0.78)',
                     borderRadius: 6,
@@ -438,7 +451,7 @@
     }
 
     // =========================================================================
-    // View 2: Kasir (Transaksi & Konversi Satuan Otomatis)
+    // View 2: Kasir
     // =========================================================================
     function renderKasirView(container) {
         const q = state.kasirSearch.trim().toLowerCase();
@@ -449,7 +462,6 @@
             return true;
         });
 
-        // Hitung detail keranjang
         let subtotalAll = 0;
         const computedCart = state.cart.map((item, idx) => {
             const produk = state.products.find((p) => p.id === item.produkId);
@@ -475,27 +487,25 @@
                 <div>
                     <div class="search-box">
                         ${svg('search', 15)}
-                        <input type="search" id="kasir-search-input" class="neu-input" placeholder="Cari nama atau kode produk..." value="${escapeHtml(state.kasirSearch)}">
+                        <input type="search" id="kasir-search-input" class="neu-input" placeholder="${escapeHtml(t('search_product_kasir'))}" value="${escapeHtml(state.kasirSearch)}">
                     </div>
 
-                    <div class="form-group" style="margin-bottom: 10px;">
-                        <select id="kasir-cat-filter" class="neu-select" aria-label="Filter kategori produk">
-                            <option value="all">Semua Kategori</option>
-                            ${state.categories.map((c) => `
-                                <option value="${escapeHtml(c.id)}" ${state.kasirCatFilter === c.id ? 'selected' : ''}>${escapeHtml(c.nama)}</option>
-                            `).join('')}
-                        </select>
+                    <div class="pill-scroll" role="tablist" aria-label="${escapeHtml(t('all_categories'))}">
+                        <button type="button" class="filter-pill ${state.kasirCatFilter === 'all' ? 'active' : ''}" data-cat-filter="all">${escapeHtml(t('all_categories'))}</button>
+                        ${state.categories.map((c) => `
+                            <button type="button" class="filter-pill ${state.kasirCatFilter === c.id ? 'active' : ''}" data-cat-filter="${escapeHtml(c.id)}">${escapeHtml(c.nama)}</button>
+                        `).join('')}
                     </div>
 
                     ${filteredProducts.length === 0
-                        ? '<div class="neu-card empty-state">Belum ada produk yang cocok. Tambahkan produk di menu Produk.</div>'
+                        ? `<div class="neu-card empty-state">${escapeHtml(t('empty_product_kasir'))}</div>`
                         : `<div class="product-grid">
                             ${filteredProducts.map((p) => `
                                 <button type="button" class="product-tile" data-add-cart="${escapeHtml(p.id)}">
                                     <div class="product-tile-name">${escapeHtml(p.nama)}</div>
                                     <div>
                                         <div class="product-tile-price">${formatRp(p.harga_jual)} / ${escapeHtml(p.satuan_kode || p.satuan_nama || '')}</div>
-                                        <div class="product-tile-stock">Stok: ${formatQty(p.stok)} ${escapeHtml(p.satuan_kode || '')}</div>
+                                        <div class="product-tile-stock">${escapeHtml(t('stock_label'))}: ${formatQty(p.stok)} ${escapeHtml(p.satuan_kode || '')}</div>
                                     </div>
                                 </button>
                             `).join('')}
@@ -505,57 +515,69 @@
 
                 <div class="neu-card">
                     <div class="section-header">
-                        <h2 class="section-title">Keranjang Belanja</h2>
-                        ${state.cart.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" data-action="clear-cart">Kosongkan</button>` : ''}
+                        <h2 class="section-title">${escapeHtml(t('cart_title'))}</h2>
+                        ${state.cart.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" data-action="clear-cart">${escapeHtml(t('cart_clear'))}</button>` : ''}
                     </div>
 
                     ${computedCart.length === 0
-                        ? '<div class="empty-state">Ketuk produk di sebelah untuk menambahkan ke keranjang.</div>'
-                        : `<div class="list-stack">
+                        ? `<div class="empty-state">${escapeHtml(t('cart_empty'))}</div>`
+                        : `<div class="cart-list">
                             ${computedCart.map(({ idx, item, produk, satuanDasar, satuanBeli, grupUnits, calc }) => `
                                 <div class="cart-item">
                                     <div class="cart-item-top">
-                                        <strong style="font-size:12px;">${escapeHtml(produk?.nama || '')}</strong>
-                                        <button type="button" class="btn btn-sm btn-danger" data-remove-cart="${idx}" aria-label="Hapus item">${svg('trash', 13)}</button>
+                                        <strong style="font-size:13px;">${escapeHtml(produk?.nama || '')}</strong>
+                                        <div style="display:flex; align-items:center; gap:8px;">
+                                            <span class="cart-subtotal">${formatRp(calc.subtotal)}</span>
+                                            <button type="button" class="btn btn-sm btn-danger" data-remove-cart="${idx}" aria-label="Hapus item">${svg('trash', 13)}</button>
+                                        </div>
                                     </div>
                                     <div class="cart-item-controls">
-                                        <input type="number" step="any" min="0.01" class="neu-input" data-cart-qty="${idx}" value="${item.qtyBeli}" aria-label="Jumlah beli">
-                                        <select class="neu-select" data-cart-unit="${idx}" aria-label="Satuan beli">
-                                            ${grupUnits.map((u) => `
-                                                <option value="${escapeHtml(u.id)}" ${u.id === satuanBeli?.id ? 'selected' : ''}>${escapeHtml(u.nama)} (${escapeHtml(u.kode)})</option>
-                                            `).join('')}
-                                        </select>
-                                        <strong style="font-size:12px; text-align:right;">${formatRp(calc.subtotal)}</strong>
+                                        <div class="qty-stepper">
+                                            <button type="button" class="qty-step-btn" data-step-idx="${idx}" data-step-delta="-1" aria-label="Kurangi">${svg('minus', 14)}</button>
+                                            <input type="number" step="any" min="0.01" class="qty-step-input" data-cart-qty="${idx}" value="${item.qtyBeli}" aria-label="Qty">
+                                            <button type="button" class="qty-step-btn" data-step-idx="${idx}" data-step-delta="1" aria-label="Tambah">${svg('plus', 14)}</button>
+                                        </div>
+                                        ${grupUnits.length <= 5 ? `
+                                            <div class="unit-chips" role="group" aria-label="Satuan">
+                                                ${grupUnits.map((u) => `
+                                                    <button type="button" class="unit-chip ${u.id === satuanBeli?.id ? 'active' : ''}" data-pick-unit="${idx}" data-unit-id="${escapeHtml(u.id)}">${escapeHtml(u.kode || u.nama)}</button>
+                                                `).join('')}
+                                            </div>
+                                        ` : `
+                                            <select class="neu-select" data-cart-unit="${idx}" aria-label="Satuan" style="width:auto; min-height:34px; font-size:12px;">
+                                                ${grupUnits.map((u) => `
+                                                    <option value="${escapeHtml(u.id)}" ${u.id === satuanBeli?.id ? 'selected' : ''}>${escapeHtml(u.nama)} (${escapeHtml(u.kode)})</option>
+                                                `).join('')}
+                                            </select>
+                                        `}
                                     </div>
                                     <div class="cart-conv-hint">
-                                        Harga: ${formatRp(calc.hargaSatuanBeli)}/${escapeHtml(satuanBeli?.kode || '')} · Stok terpakai: -${formatQty(calc.qtyStokTerpakai)} ${escapeHtml(satuanDasar?.kode || '')}
+                                        ${escapeHtml(t('price_label'))}: ${formatRp(calc.hargaSatuanBeli)}/${escapeHtml(satuanBeli?.kode || '')} · ${escapeHtml(t('stock_used'))}: -${formatQty(calc.qtyStokTerpakai)} ${escapeHtml(satuanDasar?.kode || '')}
                                     </div>
                                 </div>
                             `).join('')}
                         </div>
 
                         <div class="checkout-summary">
-                            <div class="form-row" style="margin-top:4px;">
-                                <div class="form-group" style="margin-bottom:0;">
-                                    <label class="form-label" for="kasir-diskon">Diskon (Rp)</label>
-                                    <input type="number" id="kasir-diskon" min="0" class="neu-input" value="${state.diskon || ''}" placeholder="0">
+                            <div class="form-group" style="margin-bottom:4px;">
+                                <span class="form-label">${escapeHtml(t('payment_method'))}</span>
+                                <div class="seg-tabs" style="margin-bottom:0;">
+                                    <button type="button" class="seg-tab ${state.metodeBayar === 'tunai' ? 'active' : ''}" data-set-metode="tunai">${escapeHtml(t('method_tunai'))}</button>
+                                    <button type="button" class="seg-tab ${state.metodeBayar === 'qris' ? 'active' : ''}" data-set-metode="qris">${escapeHtml(t('method_qris'))}</button>
+                                    <button type="button" class="seg-tab ${state.metodeBayar === 'transfer' ? 'active' : ''}" data-set-metode="transfer">${escapeHtml(t('method_transfer'))}</button>
                                 </div>
-                                <div class="form-group" style="margin-bottom:0;">
-                                    <label class="form-label" for="kasir-metode">Metode Bayar</label>
-                                    <select id="kasir-metode" class="neu-select">
-                                        <option value="tunai" ${state.metodeBayar === 'tunai' ? 'selected' : ''}>Tunai</option>
-                                        <option value="qris" ${state.metodeBayar === 'qris' ? 'selected' : ''}>QRIS</option>
-                                        <option value="transfer" ${state.metodeBayar === 'transfer' ? 'selected' : ''}>Transfer</option>
-                                    </select>
-                                </div>
+                            </div>
+                            <div class="form-group" style="margin-bottom:4px;">
+                                <label class="form-label" for="kasir-diskon">${escapeHtml(t('discount_label'))}</label>
+                                <input type="number" id="kasir-diskon" min="0" class="neu-input" value="${state.diskon || ''}" placeholder="0">
                             </div>
 
                             ${state.metodeBayar === 'tunai' ? `
                                 <div class="form-group" style="margin-bottom:4px;">
-                                    <label class="form-label" for="kasir-bayar">Uang Diterima (Rp)</label>
+                                    <label class="form-label" for="kasir-bayar">${escapeHtml(t('cash_received'))}</label>
                                     <input type="number" id="kasir-bayar" min="0" class="neu-input" value="${escapeHtml(state.jumlahBayar)}" placeholder="${totalAkhir}">
                                     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
-                                        <button type="button" class="btn btn-sm" data-quick-pay="${totalAkhir}">Uang Pas</button>
+                                        <button type="button" class="btn btn-sm" data-quick-pay="${totalAkhir}">${escapeHtml(t('exact_cash'))}</button>
                                         <button type="button" class="btn btn-sm" data-quick-pay="20000">20rb</button>
                                         <button type="button" class="btn btn-sm" data-quick-pay="50000">50rb</button>
                                         <button type="button" class="btn btn-sm" data-quick-pay="100000">100rb</button>
@@ -563,14 +585,14 @@
                                 </div>
                             ` : ''}
 
-                            <div class="sum-row"><span>Subtotal</span><span>${formatRp(subtotalAll)}</span></div>
+                            <div class="sum-row"><span>${escapeHtml(t('subtotal_label'))}</span><span>${formatRp(subtotalAll)}</span></div>
                             ${diskon > 0 ? `<div class="sum-row"><span>Diskon</span><span>-${formatRp(diskon)}</span></div>` : ''}
-                            <div class="sum-row total"><span>Total Bayar</span><span>${formatRp(totalAkhir)}</span></div>
-                            ${state.metodeBayar === 'tunai' ? `<div class="sum-row"><span>Kembalian</span><strong style="color:var(--success);">${formatRp(kembalian)}</strong></div>` : ''}
+                            <div class="sum-row total"><span>${escapeHtml(t('total_pay'))}</span><span>${formatRp(totalAkhir)}</span></div>
+                            ${state.metodeBayar === 'tunai' ? `<div class="sum-row"><span>${escapeHtml(t('change_label'))}</span><strong style="color:var(--success);">${formatRp(kembalian)}</strong></div>` : ''}
 
                             <button type="button" id="btn-checkout" class="btn btn-primary btn-block" data-action="checkout" style="margin-top:6px;">
                                 ${svg('check', 16)}
-                                <span>Simpan &amp; Selesaikan Transaksi</span>
+                                <span>${escapeHtml(t('checkout_btn'))}</span>
                             </button>
                         </div>`
                     }
@@ -581,7 +603,7 @@
 
     async function handleCheckout(btn) {
         if (state.cart.length === 0) {
-            showToast('Keranjang belanja masih kosong.', 'error');
+            showToast(t('err_cart_empty'), 'error');
             return;
         }
 
@@ -595,7 +617,7 @@
 
             const qtyBeli = Number(item.qtyBeli);
             if (!qtyBeli || qtyBeli <= 0) {
-                showToast(`Jumlah beli ${produk.nama} harus lebih dari 0.`, 'error');
+                showToast(t('err_qty_zero', { name: produk.nama }), 'error');
                 return;
             }
             const calc = hitungKonversi(produk, satuanDasar, satuanBeli, qtyBeli);
@@ -625,7 +647,7 @@
                 bayarInput.classList.add('input-error');
                 bayarInput.focus();
             }
-            showToast('Uang diterima kurang dari total bayar.', 'error');
+            showToast(t('err_cash_less'), 'error');
             return;
         }
 
@@ -634,7 +656,7 @@
         const clientUuid = generateUuid();
         const tanggal = nowDateTimeSQL();
         const dateTag = todayISO().replace(/-/g, '');
-        const seq = String(state.transactions.filter((t) => String(t.tanggal || '').startsWith(todayISO())).length + 1).padStart(4, '0');
+        const seq = String(state.transactions.filter((tx) => String(tx.tanggal || '').startsWith(todayISO())).length + 1).padStart(4, '0');
 
         const txRecord = {
             id: txId,
@@ -653,7 +675,6 @@
         };
 
         await withButtonLoading(btn, async () => {
-            // Simpan transaksi lokal & kurangi stok lokal di IndexedDB secara atomik
             await db.transaction('rw', db.transactions, db.products, async () => {
                 await db.transactions.put(txRecord);
                 for (const d of preparedItems) {
@@ -665,17 +686,16 @@
                 }
             });
 
-            // Kirim ke MySQL (atau antrekan jika offline)
             const res = await apiRequest('create_transaction', 'POST', txRecord);
             if (!res.ok) {
                 await Sync.enqueue('transaction', 'create_transaction', txRecord);
-                showToast('Transaksi tersimpan offline & akan disinkronkan.', 'info');
+                showToast(t('tx_saved_offline'), 'info');
             } else {
                 if (res.data) {
                     await db.transactions.put(res.data);
                     txRecord.nomor_nota = res.data.nomor_nota;
                 }
-                showToast('Transaksi berhasil disimpan.', 'success');
+                showToast(t('tx_saved_ok'), 'success');
             }
 
             state.cart = [];
@@ -690,253 +710,621 @@
     // =========================================================================
     // View 3: Produk, Kategori & Master Satuan
     // =========================================================================
-    function renderProdukView(container) {
+    function formatUnitEquiv(u) {
+        const baseMap = { berat: 'gr', jumlah: 'pcs', volume: 'ml' };
+        const baseUnit = baseMap[u.grup] || '';
+        const factor = Number(u.faktor_dasar || 1);
+        if (!baseUnit || factor === 1) return `${t('unit_group')}: ${u.grup} (${t('unit_factor')}: 1)`;
+        return `1 ${u.kode || u.nama} = ${factor.toLocaleString('id-ID')} ${baseUnit}`;
+    }
+
+    function renderProdukListRegion() {
+        const region = document.getElementById('produk-list-region');
+        if (!region) return;
         const q = state.produkSearch.trim().toLowerCase();
+
+        if (state.produkTab === 'produk') {
+            const filtered = state.products.filter((p) => {
+                if (state.produkCatFilter !== 'all' && p.kategori_id !== state.produkCatFilter) return false;
+                if (q && !String(p.nama).toLowerCase().includes(q) && !String(p.kode || '').toLowerCase().includes(q)) return false;
+                return true;
+            });
+
+            region.innerHTML = filtered.length === 0
+                ? `<div class="neu-card empty-state">${escapeHtml(t('empty_produk'))}</div>`
+                : `<div class="neu-card list-card">
+                    ${filtered.map((p) => {
+                        const stok = Number(p.stok || 0);
+                        const stokMin = Number(p.stok_minimum || 0);
+                        const stokBadge = stok <= 0
+                            ? `<span class="badge badge-danger">${escapeHtml(t('stock_empty'))}</span>`
+                            : (stok <= stokMin
+                                ? `<span class="badge badge-warn">${escapeHtml(t('stock_label'))}: ${formatQty(stok)} ${escapeHtml(p.satuan_kode || '')}</span>`
+                                : `<span>${escapeHtml(t('stock_label'))}: ${formatQty(stok)} ${escapeHtml(p.satuan_kode || '')}</span>`);
+                        return `
+                            <div class="list-row item-card">
+                                <div class="item-info">
+                                    <div style="display:flex; align-items:center; gap:6px;">
+                                        <span class="item-title">${escapeHtml(p.nama)}</span>
+                                        ${p.kode ? `<span class="badge">${escapeHtml(p.kode)}</span>` : ''}
+                                    </div>
+                                    <div class="item-meta" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
+                                        <span class="item-price">${formatRp(p.harga_jual)} / ${escapeHtml(p.satuan_kode || p.satuan_nama || '')}</span>
+                                        <span>· ${escapeHtml(p.kategori_nama || t('no_category'))} ·</span>
+                                        ${stokBadge}
+                                    </div>
+                                </div>
+                                <div class="item-right">
+                                    <button type="button" class="btn btn-sm" data-edit-produk="${escapeHtml(p.id)}" aria-label="Edit">${svg('edit', 14)}</button>
+                                    <button type="button" class="btn btn-sm btn-danger" data-del-entity="product" data-del-id="${escapeHtml(p.id)}" data-del-name="${escapeHtml(p.nama)}" aria-label="Delete">${svg('trash', 14)}</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>`;
+        } else if (state.produkTab === 'kategori') {
+            const filtered = state.categories.filter((c) => {
+                if (!q) return true;
+                return String(c.nama).toLowerCase().includes(q) || String(c.keterangan || '').toLowerCase().includes(q);
+            });
+            region.innerHTML = filtered.length === 0
+                ? `<div class="neu-card empty-state">${escapeHtml(t('empty_kategori'))}</div>`
+                : `<div class="neu-card list-card">
+                    ${filtered.map((c) => {
+                        const prodCount = state.products.filter((p) => p.kategori_id === c.id).length;
+                        return `
+                            <div class="list-row item-card">
+                                <div class="item-info">
+                                    <div style="display:flex; align-items:center; gap:6px;">
+                                        <span class="item-title">${escapeHtml(c.nama)}</span>
+                                        <span class="badge">${prodCount} ${escapeHtml(t('unit_produk'))}</span>
+                                    </div>
+                                    <div class="item-meta">${escapeHtml(c.keterangan || '-')}</div>
+                                </div>
+                                <div class="item-right">
+                                    <button type="button" class="btn btn-sm" data-edit-kategori="${escapeHtml(c.id)}" aria-label="Edit">${svg('edit', 14)}</button>
+                                    <button type="button" class="btn btn-sm btn-danger" data-del-entity="category" data-del-id="${escapeHtml(c.id)}" data-del-name="${escapeHtml(c.nama)}" aria-label="Delete">${svg('trash', 14)}</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>`;
+        } else if (state.produkTab === 'satuan') {
+            const filtered = state.units.filter((u) => {
+                if (state.satuanGrupFilter !== 'all' && u.grup !== state.satuanGrupFilter) return false;
+                if (q && !String(u.nama).toLowerCase().includes(q) && !String(u.kode).toLowerCase().includes(q)) return false;
+                return true;
+            });
+            region.innerHTML = filtered.length === 0
+                ? `<div class="neu-card empty-state">${escapeHtml(t('empty_satuan'))}</div>`
+                : `<div class="neu-card list-card">
+                    ${filtered.map((u) => {
+                        const prodCount = state.products.filter((p) => p.satuan_dasar_id === u.id).length;
+                        return `
+                            <div class="list-row item-card">
+                                <div class="item-info">
+                                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                        <span class="item-title">${escapeHtml(u.nama)} (${escapeHtml(u.kode)})</span>
+                                        <span class="badge">${escapeHtml(u.grup)}</span>
+                                        ${prodCount > 0 ? `<span class="badge badge-success">${prodCount} ${escapeHtml(t('unit_produk'))}</span>` : ''}
+                                    </div>
+                                    <div class="item-meta">${escapeHtml(formatUnitEquiv(u))}</div>
+                                </div>
+                                <div class="item-right">
+                                    <button type="button" class="btn btn-sm" data-edit-satuan="${escapeHtml(u.id)}" aria-label="Edit">${svg('edit', 14)}</button>
+                                    <button type="button" class="btn btn-sm btn-danger" data-del-entity="unit" data-del-id="${escapeHtml(u.id)}" data-del-name="${escapeHtml(u.nama)}" aria-label="Delete">${svg('trash', 14)}</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>`;
+        }
+    }
+
+    function renderProdukView(container) {
+        const searchPlaceholder = state.produkTab === 'produk'
+            ? t('search_product')
+            : (state.produkTab === 'kategori' ? t('search_category') : t('search_unit'));
 
         container.innerHTML = `
             <div class="seg-tabs" role="tablist">
-                <button type="button" class="seg-tab ${state.produkTab === 'produk' ? 'active' : ''}" data-ptab="produk">Produk</button>
-                <button type="button" class="seg-tab ${state.produkTab === 'kategori' ? 'active' : ''}" data-ptab="kategori">Kategori</button>
-                <button type="button" class="seg-tab ${state.produkTab === 'satuan' ? 'active' : ''}" data-ptab="satuan">Satuan</button>
+                <button type="button" class="seg-tab ${state.produkTab === 'produk' ? 'active' : ''}" data-ptab="produk">${escapeHtml(t('tab_produk'))}</button>
+                <button type="button" class="seg-tab ${state.produkTab === 'kategori' ? 'active' : ''}" data-ptab="kategori">${escapeHtml(t('tab_kategori'))}</button>
+                <button type="button" class="seg-tab ${state.produkTab === 'satuan' ? 'active' : ''}" data-ptab="satuan">${escapeHtml(t('tab_satuan'))}</button>
             </div>
 
             <div class="section-header">
                 <h2 class="section-title">
-                    ${state.produkTab === 'produk' ? 'Daftar Produk' : (state.produkTab === 'kategori' ? 'Master Kategori' : 'Master Satuan & Konversi')}
+                    ${escapeHtml(state.produkTab === 'produk' ? t('title_produk') : (state.produkTab === 'kategori' ? t('title_kategori') : t('title_satuan')))}
                 </h2>
                 <button type="button" class="btn btn-primary btn-sm" data-open-form="${state.produkTab}">
                     ${svg('plus', 15)}
-                    <span>Tambah</span>
+                    <span>${escapeHtml(t('btn_add'))}</span>
                 </button>
             </div>
 
-            ${state.produkTab === 'produk' ? `
-                <div class="search-box">
-                    ${svg('search', 15)}
-                    <input type="search" id="produk-search-input" class="neu-input" placeholder="Cari produk..." value="${escapeHtml(state.produkSearch)}">
-                </div>
-                <div class="list-stack">
-                    ${state.products
-                        .filter((p) => !q || String(p.nama).toLowerCase().includes(q))
-                        .map((p) => `
-                            <div class="neu-card item-card">
-                                <div class="item-info">
-                                    <div class="item-title">${escapeHtml(p.nama)}</div>
-                                    <div class="item-meta">
-                                        ${escapeHtml(p.kategori_nama || 'Tanpa Kategori')} · ${formatRp(p.harga_jual)} / ${escapeHtml(p.satuan_kode || p.satuan_nama || '')} · Stok: ${formatQty(p.stok)}
-                                    </div>
-                                </div>
-                                <div class="item-right">
-                                    <button type="button" class="btn btn-sm" data-edit-produk="${escapeHtml(p.id)}" aria-label="Edit produk">${svg('edit', 14)}</button>
-                                    <button type="button" class="btn btn-sm btn-danger" data-del-entity="product" data-del-id="${escapeHtml(p.id)}" data-del-name="${escapeHtml(p.nama)}" aria-label="Hapus produk">${svg('trash', 14)}</button>
-                                </div>
-                            </div>
-                        `).join('') || '<div class="empty-state">Belum ada produk.</div>'}
-                </div>
-            ` : ''}
+            <div class="search-box">
+                ${svg('search', 15)}
+                <input type="search" id="produk-search-input" class="neu-input" placeholder="${escapeHtml(searchPlaceholder)}" value="${escapeHtml(state.produkSearch)}">
+            </div>
 
-            ${state.produkTab === 'kategori' ? `
-                <div class="list-stack">
+            ${state.produkTab === 'produk' ? `
+                <div class="pill-scroll" role="tablist" aria-label="${escapeHtml(t('all_categories'))}">
+                    <button type="button" class="filter-pill ${state.produkCatFilter === 'all' ? 'active' : ''}" data-pcat-filter="all">${escapeHtml(t('all_categories'))}</button>
                     ${state.categories.map((c) => `
-                        <div class="neu-card item-card">
-                            <div class="item-info">
-                                <div class="item-title">${escapeHtml(c.nama)}</div>
-                                <div class="item-meta">${escapeHtml(c.keterangan || '-')}</div>
-                            </div>
-                            <div class="item-right">
-                                <button type="button" class="btn btn-sm" data-edit-kategori="${escapeHtml(c.id)}" aria-label="Edit kategori">${svg('edit', 14)}</button>
-                                <button type="button" class="btn btn-sm btn-danger" data-del-entity="category" data-del-id="${escapeHtml(c.id)}" data-del-name="${escapeHtml(c.nama)}" aria-label="Hapus kategori">${svg('trash', 14)}</button>
-                            </div>
-                        </div>
-                    `).join('') || '<div class="empty-state">Belum ada kategori.</div>'}
+                        <button type="button" class="filter-pill ${state.produkCatFilter === c.id ? 'active' : ''}" data-pcat-filter="${escapeHtml(c.id)}">${escapeHtml(c.nama)}</button>
+                    `).join('')}
                 </div>
             ` : ''}
 
             ${state.produkTab === 'satuan' ? `
-                <div class="list-stack">
-                    ${state.units.map((u) => `
-                        <div class="neu-card item-card">
-                            <div class="item-info">
-                                <div class="item-title">${escapeHtml(u.nama)} (${escapeHtml(u.kode)})</div>
-                                <div class="item-meta">Grup: ${escapeHtml(u.grup)} · Faktor Dasar: ${formatQty(u.faktor_dasar)}</div>
-                            </div>
-                            <div class="item-right">
-                                <button type="button" class="btn btn-sm" data-edit-satuan="${escapeHtml(u.id)}" aria-label="Edit satuan">${svg('edit', 14)}</button>
-                                <button type="button" class="btn btn-sm btn-danger" data-del-entity="unit" data-del-id="${escapeHtml(u.id)}" data-del-name="${escapeHtml(u.nama)}" aria-label="Hapus satuan">${svg('trash', 14)}</button>
-                            </div>
-                        </div>
-                    `).join('') || '<div class="empty-state">Belum ada satuan.</div>'}
+                <div class="pill-scroll" role="tablist" aria-label="${escapeHtml(t('all_groups'))}">
+                    <button type="button" class="filter-pill ${state.satuanGrupFilter === 'all' ? 'active' : ''}" data-sgrp-filter="all">${escapeHtml(t('all_groups'))}</button>
+                    <button type="button" class="filter-pill ${state.satuanGrupFilter === 'berat' ? 'active' : ''}" data-sgrp-filter="berat">${escapeHtml(t('group_berat'))}</button>
+                    <button type="button" class="filter-pill ${state.satuanGrupFilter === 'jumlah' ? 'active' : ''}" data-sgrp-filter="jumlah">${escapeHtml(t('group_jumlah'))}</button>
+                    <button type="button" class="filter-pill ${state.satuanGrupFilter === 'volume' ? 'active' : ''}" data-sgrp-filter="volume">${escapeHtml(t('group_volume'))}</button>
                 </div>
             ` : ''}
+
+            <div id="produk-list-region"></div>
         `;
+        renderProdukListRegion();
     }
 
     // =========================================================================
-    // View 4: Riwayat Transaksi
+    // View 4: Riwayat Transaksi & Perbandingan Mingguan / Bulanan
     // =========================================================================
-    function renderRiwayatView(container) {
+    function getStartOfWeek(d) {
+        const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+        const day = copy.getDay();
+        const diff = day === 0 ? -6 : 1 - day; // Senin sebagai awal minggu
+        copy.setDate(copy.getDate() + diff);
+        return copy;
+    }
+
+    function toISODate(d) {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
+
+    function computePeriodComparison(mode) {
+        const now = new Date();
+        if (mode === 'monthly') {
+            const curPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+            const prevPrefix = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+
+            const curList = state.transactions.filter((tx) => String(tx.tanggal || '').startsWith(curPrefix));
+            const prevList = state.transactions.filter((tx) => String(tx.tanggal || '').startsWith(prevPrefix));
+
+            const curSum = curList.reduce((s, tx) => s + Number(tx.total_akhir || 0), 0);
+            const prevSum = prevList.reduce((s, tx) => s + Number(tx.total_akhir || 0), 0);
+
+            // 4 minggu dalam bulan (M1..M4)
+            const labels = ['M1 (1-7)', 'M2 (8-14)', 'M3 (15-21)', 'M4 (22+)'];
+            const curBuckets = [0, 0, 0, 0];
+            const prevBuckets = [0, 0, 0, 0];
+            curList.forEach((tx) => {
+                const dayNum = Number(String(tx.tanggal || '').slice(8, 10)) || 1;
+                const idx = Math.min(3, Math.floor((dayNum - 1) / 7));
+                curBuckets[idx] += Number(tx.total_akhir || 0);
+            });
+            prevList.forEach((tx) => {
+                const dayNum = Number(String(tx.tanggal || '').slice(8, 10)) || 1;
+                const idx = Math.min(3, Math.floor((dayNum - 1) / 7));
+                prevBuckets[idx] += Number(tx.total_akhir || 0);
+            });
+
+            return {
+                title: t('cmp_monthly_title'),
+                curLabel: t('cmp_this_month'),
+                prevLabel: t('cmp_last_month'),
+                curSum,
+                prevSum,
+                curCount: curList.length,
+                prevCount: prevList.length,
+                labels,
+                curBuckets,
+                prevBuckets
+            };
+        }
+
+        // Mingguan (Senin-Minggu)
+        const startThisWeek = getStartOfWeek(now);
+        const startLastWeek = new Date(startThisWeek);
+        startLastWeek.setDate(startLastWeek.getDate() - 7);
+
+        const dayNames = getLang() === 'en'
+            ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+            : ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+
+        const curBuckets = [0, 0, 0, 0, 0, 0, 0];
+        const prevBuckets = [0, 0, 0, 0, 0, 0, 0];
+        let curCount = 0;
+        let prevCount = 0;
+
+        for (let i = 0; i < 7; i++) {
+            const dCur = new Date(startThisWeek);
+            dCur.setDate(dCur.getDate() + i);
+            const isoCur = toISODate(dCur);
+            const txsCur = state.transactions.filter((tx) => String(tx.tanggal || '').startsWith(isoCur));
+            curCount += txsCur.length;
+            curBuckets[i] = txsCur.reduce((s, tx) => s + Number(tx.total_akhir || 0), 0);
+
+            const dPrev = new Date(startLastWeek);
+            dPrev.setDate(dPrev.getDate() + i);
+            const isoPrev = toISODate(dPrev);
+            const txsPrev = state.transactions.filter((tx) => String(tx.tanggal || '').startsWith(isoPrev));
+            prevCount += txsPrev.length;
+            prevBuckets[i] = txsPrev.reduce((s, tx) => s + Number(tx.total_akhir || 0), 0);
+        }
+
+        return {
+            title: t('cmp_weekly_title'),
+            curLabel: t('cmp_this_week'),
+            prevLabel: t('cmp_last_week'),
+            curSum: curBuckets.reduce((a, b) => a + b, 0),
+            prevSum: prevBuckets.reduce((a, b) => a + b, 0),
+            curCount,
+            prevCount,
+            labels: dayNames,
+            curBuckets,
+            prevBuckets
+        };
+    }
+
+    function renderRiwayatListRegion() {
+        const region = document.getElementById('riwayat-list-region');
+        if (!region) return;
         const q = state.riwayatSearch.trim().toLowerCase();
+
+        const now = new Date();
+        const startWeekISO = toISODate(getStartOfWeek(now));
+        const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
         const filtered = state.transactions.filter((tx) => {
-            if (!q) return true;
-            if (String(tx.nomor_nota || '').toLowerCase().includes(q)) return true;
-            return (tx.items || []).some((it) => String(it.nama_produk || '').toLowerCase().includes(q));
+            const tgl = String(tx.tanggal || '');
+            if (state.riwayatPeriod === 'weekly' && tgl.slice(0, 10) < startWeekISO) return false;
+            if (state.riwayatPeriod === 'monthly' && !tgl.startsWith(monthPrefix)) return false;
+            if (state.riwayatMethod !== 'all' && tx.metode_bayar !== state.riwayatMethod) return false;
+            if (q) {
+                const matchNota = String(tx.nomor_nota || '').toLowerCase().includes(q);
+                const matchItem = (tx.items || []).some((it) => String(it.nama_produk || '').toLowerCase().includes(q));
+                if (!matchNota && !matchItem) return false;
+            }
+            return true;
         });
 
+        const countBadge = document.getElementById('riwayat-count-badge');
+        if (countBadge) countBadge.textContent = `${filtered.length} ${t('unit_nota')}`;
+
+        region.innerHTML = filtered.length === 0
+            ? `<div class="neu-card empty-state">${escapeHtml(t('empty_history'))}</div>`
+            : `<div class="neu-card list-card">
+                ${filtered.map((tx) => {
+                    const firstItem = (tx.items && tx.items[0]) ? `${tx.items[0].nama_produk} (${formatQty(tx.items[0].qty_beli)} ${tx.items[0].nama_satuan_beli})` : '';
+                    const extraCount = (tx.items || []).length > 1 ? ` +${tx.items.length - 1}` : '';
+                    const metodeLabel = {
+                        tunai: t('method_tunai'),
+                        qris: t('method_qris'),
+                        transfer: t('method_transfer')
+                    }[tx.metode_bayar] || tx.metode_bayar;
+                    return `
+                        <div class="list-row item-card" style="cursor:pointer;" data-view-tx="${escapeHtml(tx.id)}">
+                            <div class="item-info">
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <span class="item-title">${escapeHtml(tx.nomor_nota)}</span>
+                                    <span class="badge">${escapeHtml(metodeLabel)}</span>
+                                </div>
+                                <div class="item-meta">${escapeHtml(tx.tanggal)}${firstItem ? ` · ${escapeHtml(firstItem)}${extraCount}` : ''}</div>
+                            </div>
+                            <div class="item-right">
+                                <strong class="tx-amount" style="color:var(--accent);">${formatRp(tx.total_akhir)}</strong>
+                            </div>
+                        </div>
+                    `;
+                }).join('')}
+            </div>`;
+    }
+
+    function renderRiwayatComparisonChart(cmp) {
+        const canvas = document.getElementById('riwayat-cmp-chart');
+        if (!canvas || typeof global.Chart === 'undefined') return;
+        if (state.riwayatChartInstance) {
+            state.riwayatChartInstance.destroy();
+            state.riwayatChartInstance = null;
+        }
+
+        const isDark = (document.documentElement.getAttribute('data-theme') || 'light') === 'dark';
+        const textColor = isDark ? '#CBD5E1' : '#475569';
+        const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(148,163,184,0.22)';
+
+        state.riwayatChartInstance = new global.Chart(canvas.getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: cmp.labels,
+                datasets: [
+                    {
+                        label: cmp.curLabel,
+                        data: cmp.curBuckets,
+                        backgroundColor: isDark ? 'rgba(56, 189, 248, 0.85)' : 'rgba(14, 165, 233, 0.85)',
+                        borderRadius: 5,
+                        maxBarThickness: 18
+                    },
+                    {
+                        label: cmp.prevLabel,
+                        data: cmp.prevBuckets,
+                        backgroundColor: isDark ? 'rgba(148, 163, 184, 0.35)' : 'rgba(148, 163, 184, 0.45)',
+                        borderRadius: 5,
+                        maxBarThickness: 18
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        display: true,
+                        labels: { color: textColor, boxWidth: 10, font: { size: 11 } }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => `${ctx.dataset.label}: ${formatRp(ctx.raw)}`
+                        }
+                    }
+                },
+                scales: {
+                    x: { ticks: { color: textColor, font: { size: 10 } }, grid: { display: false } },
+                    y: {
+                        beginAtZero: true,
+                        ticks: {
+                            color: textColor,
+                            font: { size: 10 },
+                            callback: (val) => val >= 1000 ? `${Math.round(val / 1000)}rb` : val
+                        },
+                        grid: { color: gridColor }
+                    }
+                }
+            }
+        });
+    }
+
+    function renderRiwayatView(container) {
+        const cmpMode = state.riwayatPeriod === 'monthly' ? 'monthly' : 'weekly';
+        const cmp = computePeriodComparison(cmpMode);
+        let deltaPct = 0;
+        if (cmp.prevSum > 0) {
+            deltaPct = Math.round(((cmp.curSum - cmp.prevSum) / cmp.prevSum) * 100);
+        } else if (cmp.curSum > 0) {
+            deltaPct = 100;
+        }
+        const deltaBadgeClass = deltaPct > 0 ? 'badge-success' : (deltaPct < 0 ? 'badge-danger' : '');
+        const deltaSign = deltaPct > 0 ? '+' : '';
+
         container.innerHTML = `
+            <div class="seg-tabs" role="tablist">
+                <button type="button" class="seg-tab ${state.riwayatPeriod === 'weekly' ? 'active' : ''}" data-rperiod="weekly">${escapeHtml(t('hist_tab_weekly'))}</button>
+                <button type="button" class="seg-tab ${state.riwayatPeriod === 'monthly' ? 'active' : ''}" data-rperiod="monthly">${escapeHtml(t('hist_tab_monthly'))}</button>
+                <button type="button" class="seg-tab ${state.riwayatPeriod === 'all' ? 'active' : ''}" data-rperiod="all">${escapeHtml(t('hist_tab_all'))}</button>
+            </div>
+
+            ${state.riwayatPeriod !== 'all' ? `
+                <div class="neu-card" style="margin-bottom:12px;">
+                    <div class="section-header" style="margin-bottom:8px;">
+                        <h2 class="section-title">${escapeHtml(cmp.title)}</h2>
+                        <span class="badge ${deltaBadgeClass}">${deltaSign}${deltaPct}%</span>
+                    </div>
+                    <div class="cmp-grid">
+                        <div class="cmp-box">
+                            <span class="kpi-label">${escapeHtml(cmp.curLabel)}</span>
+                            <span class="cmp-val" style="color:var(--accent);">${formatRp(cmp.curSum)}</span>
+                            <span class="item-meta">${cmp.curCount} ${escapeHtml(t('unit_nota'))}</span>
+                        </div>
+                        <div class="cmp-box">
+                            <span class="kpi-label">${escapeHtml(cmp.prevLabel)}</span>
+                            <span class="cmp-val">${formatRp(cmp.prevSum)}</span>
+                            <span class="item-meta">${cmp.prevCount} ${escapeHtml(t('unit_nota'))}</span>
+                        </div>
+                    </div>
+                    <div class="chart-wrap" style="height:175px;">
+                        <canvas id="riwayat-cmp-chart"></canvas>
+                    </div>
+                </div>
+            ` : ''}
+
             <div class="section-header">
-                <h2 class="section-title">Riwayat Transaksi</h2>
-                <span class="badge">${filtered.length} nota</span>
+                <h2 class="section-title">${escapeHtml(t('history_title'))}</h2>
+                <span id="riwayat-count-badge" class="badge">0 ${escapeHtml(t('unit_nota'))}</span>
             </div>
             <div class="search-box">
                 ${svg('search', 15)}
-                <input type="search" id="riwayat-search-input" class="neu-input" placeholder="Cari nomor nota atau nama produk..." value="${escapeHtml(state.riwayatSearch)}">
+                <input type="search" id="riwayat-search-input" class="neu-input" placeholder="${escapeHtml(t('search_history'))}" value="${escapeHtml(state.riwayatSearch)}">
             </div>
-            <div class="list-stack">
-                ${filtered.map((tx) => `
-                    <div class="neu-card item-card" style="cursor:pointer;" data-view-tx="${escapeHtml(tx.id)}">
-                        <div class="item-info">
-                            <div class="item-title">${escapeHtml(tx.nomor_nota)}</div>
-                            <div class="item-meta">${escapeHtml(tx.tanggal)} · ${tx.total_item || (tx.items || []).length} item · ${escapeHtml(tx.metode_bayar)}</div>
-                        </div>
-                        <div class="item-right">
-                            <strong style="color:var(--accent);">${formatRp(tx.total_akhir)}</strong>
-                        </div>
-                    </div>
-                `).join('') || '<div class="empty-state">Belum ada riwayat transaksi.</div>'}
+            <div class="pill-scroll" role="tablist" aria-label="${escapeHtml(t('payment_method'))}">
+                <button type="button" class="filter-pill ${state.riwayatMethod === 'all' ? 'active' : ''}" data-rmethod="all">${escapeHtml(t('all_methods'))}</button>
+                <button type="button" class="filter-pill ${state.riwayatMethod === 'tunai' ? 'active' : ''}" data-rmethod="tunai">${escapeHtml(t('method_tunai'))}</button>
+                <button type="button" class="filter-pill ${state.riwayatMethod === 'qris' ? 'active' : ''}" data-rmethod="qris">${escapeHtml(t('method_qris'))}</button>
+                <button type="button" class="filter-pill ${state.riwayatMethod === 'transfer' ? 'active' : ''}" data-rmethod="transfer">${escapeHtml(t('method_transfer'))}</button>
             </div>
+            <div id="riwayat-list-region"></div>
         `;
+
+        renderRiwayatListRegion();
+        if (state.riwayatPeriod !== 'all') {
+            renderRiwayatComparisonChart(cmp);
+        }
     }
 
     // =========================================================================
-    // Modal Forms & Struk
+    // Modals: CRUD, Struk, Pengaturan, Tentang Aplikasi
     // =========================================================================
     function closeModal() {
         const mr = document.getElementById('modal-root');
-        if (mr) mr.innerHTML = '';
+        if (!mr) return;
+        const overlay = mr.querySelector('.modal-overlay');
+        if (overlay) {
+            overlay.classList.remove('is-open');
+            setTimeout(() => { mr.innerHTML = ''; }, 200);
+        } else {
+            mr.innerHTML = '';
+        }
     }
 
     function openModal(html) {
         const mr = document.getElementById('modal-root');
         if (!mr) return;
+        const existingOverlay = mr.querySelector('.modal-overlay');
+        if (existingOverlay) {
+            const card = existingOverlay.querySelector('.modal-card');
+            if (card) {
+                card.innerHTML = html;
+                return;
+            }
+        }
         mr.innerHTML = `<div class="modal-overlay" data-modal-backdrop="1"><div class="modal-card">${html}</div></div>`;
+        requestAnimationFrame(() => {
+            const ov = mr.querySelector('.modal-overlay');
+            if (ov) ov.classList.add('is-open');
+        });
     }
 
     function openKategoriModal(existing = null) {
         openModal(`
             <div class="section-header">
-                <h3 class="section-title">${existing ? 'Ubah Kategori' : 'Tambah Kategori'}</h3>
+                <h3 class="section-title">${escapeHtml(existing ? t('modal_cat_edit') : t('modal_cat_add'))}</h3>
                 <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
             </div>
             <form id="form-kategori" novalidate>
                 <input type="hidden" name="id" value="${escapeHtml(existing?.id || '')}">
                 <div class="form-group">
-                    <label class="form-label" for="kat-nama">Nama Kategori *</label>
-                    <input type="text" id="kat-nama" name="nama" class="neu-input" value="${escapeHtml(existing?.nama || '')}" placeholder="Contoh: Sembako">
+                    <label class="form-label" for="kat-nama">${escapeHtml(t('cat_name_label'))}</label>
+                    <input type="text" id="kat-nama" name="nama" class="neu-input" value="${escapeHtml(existing?.nama || '')}" placeholder="Sembako">
                 </div>
                 <div class="form-group">
-                    <label class="form-label" for="kat-ket">Keterangan</label>
-                    <input type="text" id="kat-ket" name="keterangan" class="neu-input" value="${escapeHtml(existing?.keterangan || '')}" placeholder="Opsional">
+                    <label class="form-label" for="kat-ket">${escapeHtml(t('cat_desc_label'))}</label>
+                    <input type="text" id="kat-ket" name="keterangan" class="neu-input" value="${escapeHtml(existing?.keterangan || '')}">
                 </div>
-                <button type="submit" class="btn btn-primary btn-block">Simpan Kategori</button>
+                <button type="submit" class="btn btn-primary btn-block">${escapeHtml(t('cat_save_btn'))}</button>
             </form>
         `);
         document.getElementById('kat-nama')?.focus();
     }
 
+    function updateSatuanPreview() {
+        const previewEl = document.getElementById('sat-live-preview');
+        if (!previewEl) return;
+        const kode = (document.getElementById('sat-kode')?.value || '').trim() || 'satuan';
+        const grup = document.getElementById('sat-grup')?.value || 'berat';
+        const faktor = Number(document.getElementById('sat-faktor')?.value || 0);
+        const baseMap = { berat: 'gr', jumlah: 'pcs', volume: 'ml' };
+        const baseUnit = baseMap[grup] || 'unit';
+        previewEl.textContent = faktor > 0
+            ? `${t('unit_preview_prefix')}: 1 ${kode} = ${faktor.toLocaleString('id-ID')} ${baseUnit}`
+            : t('unit_factor_hint');
+    }
+
     function openSatuanModal(existing = null) {
+        const grupVal = existing?.grup || 'berat';
         openModal(`
             <div class="section-header">
-                <h3 class="section-title">${existing ? 'Ubah Satuan' : 'Tambah Satuan'}</h3>
+                <h3 class="section-title">${escapeHtml(existing ? t('modal_unit_edit') : t('modal_unit_add'))}</h3>
                 <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
             </div>
             <form id="form-satuan" novalidate>
                 <input type="hidden" name="id" value="${escapeHtml(existing?.id || '')}">
+                <input type="hidden" id="sat-grup" name="grup" value="${escapeHtml(grupVal)}">
                 <div class="form-row">
                     <div class="form-group">
-                        <label class="form-label" for="sat-nama">Nama Satuan *</label>
-                        <input type="text" id="sat-nama" name="nama" class="neu-input" value="${escapeHtml(existing?.nama || '')}" placeholder="Contoh: Ons">
+                        <label class="form-label" for="sat-nama">${escapeHtml(t('unit_name_label'))}</label>
+                        <input type="text" id="sat-nama" name="nama" class="neu-input" value="${escapeHtml(existing?.nama || '')}" placeholder="Ons">
                     </div>
                     <div class="form-group">
-                        <label class="form-label" for="sat-kode">Kode *</label>
+                        <label class="form-label" for="sat-kode">${escapeHtml(t('unit_code_label'))}</label>
                         <input type="text" id="sat-kode" name="kode" class="neu-input" value="${escapeHtml(existing?.kode || '')}" placeholder="ons">
                     </div>
                 </div>
-                <div class="form-row">
-                    <div class="form-group">
-                        <label class="form-label" for="sat-grup">Grup Konversi *</label>
-                        <select id="sat-grup" name="grup" class="neu-select">
-                            <option value="berat" ${existing?.grup === 'berat' ? 'selected' : ''}>Berat (gr, ons, kg)</option>
-                            <option value="jumlah" ${existing?.grup === 'jumlah' ? 'selected' : ''}>Jumlah (pcs, lusin, kodi)</option>
-                            <option value="volume" ${existing?.grup === 'volume' ? 'selected' : ''}>Volume (ml, L)</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" for="sat-faktor">Faktor Dasar *</label>
-                        <input type="number" step="any" id="sat-faktor" name="faktor_dasar" class="neu-input" value="${escapeHtml(existing?.faktor_dasar ?? '')}" placeholder="Contoh: 100">
+                <div class="form-group">
+                    <span class="form-label">${escapeHtml(t('unit_group_label'))}</span>
+                    <div class="seg-tabs" style="margin-bottom:0;">
+                        <button type="button" class="seg-tab ${grupVal === 'berat' ? 'active' : ''}" data-pick-grup="berat">${escapeHtml(t('group_berat'))}</button>
+                        <button type="button" class="seg-tab ${grupVal === 'jumlah' ? 'active' : ''}" data-pick-grup="jumlah">${escapeHtml(t('group_jumlah'))}</button>
+                        <button type="button" class="seg-tab ${grupVal === 'volume' ? 'active' : ''}" data-pick-grup="volume">${escapeHtml(t('group_volume'))}</button>
                     </div>
                 </div>
-                <div class="item-meta" style="margin-bottom:10px;">
-                    Faktor dasar adalah nilai terhadap unit terkecil grup (misal: gram = 1, ons = 100, kg = 1000).
+                <div class="form-group">
+                    <label class="form-label" for="sat-faktor">${escapeHtml(t('unit_factor_label'))}</label>
+                    <input type="number" step="any" inputmode="decimal" id="sat-faktor" name="faktor_dasar" class="neu-input" value="${escapeHtml(existing?.faktor_dasar ?? '')}" placeholder="100">
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:5px;">
+                        <button type="button" class="btn btn-sm" data-quick-factor="1">1</button>
+                        <button type="button" class="btn btn-sm" data-quick-factor="12">12</button>
+                        <button type="button" class="btn btn-sm" data-quick-factor="100">100</button>
+                        <button type="button" class="btn btn-sm" data-quick-factor="1000">1000</button>
+                    </div>
                 </div>
-                <button type="submit" class="btn btn-primary btn-block">Simpan Satuan</button>
+                <div id="sat-live-preview" class="neu-card-in item-meta" style="margin-bottom:10px; padding:8px 10px;"></div>
+                <button type="submit" class="btn btn-primary btn-block">${escapeHtml(t('unit_save_btn'))}</button>
             </form>
         `);
+        updateSatuanPreview();
         document.getElementById('sat-nama')?.focus();
     }
 
     function openProdukModal(existing = null) {
         openModal(`
             <div class="section-header">
-                <h3 class="section-title">${existing ? 'Ubah Produk' : 'Tambah Produk'}</h3>
+                <h3 class="section-title">${escapeHtml(existing ? t('modal_prod_edit') : t('modal_prod_add'))}</h3>
                 <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
             </div>
             <form id="form-produk" novalidate>
                 <input type="hidden" name="id" value="${escapeHtml(existing?.id || '')}">
                 <div class="form-group">
-                    <label class="form-label" for="prd-nama">Nama Produk *</label>
-                    <input type="text" id="prd-nama" name="nama" class="neu-input" value="${escapeHtml(existing?.nama || '')}" placeholder="Contoh: Gula Pasir">
+                    <label class="form-label" for="prd-nama">${escapeHtml(t('prod_name_label'))}</label>
+                    <input type="text" id="prd-nama" name="nama" class="neu-input" value="${escapeHtml(existing?.nama || '')}" placeholder="Gula Pasir">
                 </div>
                 <div class="form-row">
                     <div class="form-group">
-                        <label class="form-label" for="prd-kat">Kategori *</label>
+                        <label class="form-label" for="prd-kat">${escapeHtml(t('prod_cat_label'))}</label>
                         <select id="prd-kat" name="kategori_id" class="neu-select">
-                            <option value="">-- Pilih Kategori --</option>
+                            <option value="">${escapeHtml(t('prod_cat_pick'))}</option>
                             ${state.categories.map((c) => `<option value="${escapeHtml(c.id)}" ${existing?.kategori_id === c.id ? 'selected' : ''}>${escapeHtml(c.nama)}</option>`).join('')}
                         </select>
                     </div>
                     <div class="form-group">
-                        <label class="form-label" for="prd-sat">Satuan Dasar *</label>
+                        <label class="form-label" for="prd-sat">${escapeHtml(t('prod_unit_label'))}</label>
                         <select id="prd-sat" name="satuan_dasar_id" class="neu-select">
-                            <option value="">-- Pilih Satuan --</option>
+                            <option value="">${escapeHtml(t('prod_unit_pick'))}</option>
                             ${state.units.map((u) => `<option value="${escapeHtml(u.id)}" ${existing?.satuan_dasar_id === u.id ? 'selected' : ''}>${escapeHtml(u.nama)} (${escapeHtml(u.kode)})</option>`).join('')}
                         </select>
                     </div>
                 </div>
                 <div class="form-row">
                     <div class="form-group">
-                        <label class="form-label" for="prd-harga">Harga Jual (per Satuan Dasar) *</label>
+                        <label class="form-label" for="prd-harga">${escapeHtml(t('prod_price_label'))}</label>
                         <input type="number" step="any" id="prd-harga" name="harga_jual" class="neu-input" value="${escapeHtml(existing?.harga_jual ?? '')}" placeholder="18000">
                     </div>
                     <div class="form-group">
-                        <label class="form-label" for="prd-modal">Harga Modal</label>
+                        <label class="form-label" for="prd-modal">${escapeHtml(t('prod_cost_label'))}</label>
                         <input type="number" step="any" id="prd-modal" name="harga_modal" class="neu-input" value="${escapeHtml(existing?.harga_modal ?? '0')}">
                     </div>
                 </div>
                 <div class="form-row">
                     <div class="form-group">
-                        <label class="form-label" for="prd-stok">Stok (dalam Satuan Dasar) *</label>
+                        <label class="form-label" for="prd-stok">${escapeHtml(t('prod_stock_label'))}</label>
                         <input type="number" step="any" id="prd-stok" name="stok" class="neu-input" value="${escapeHtml(existing?.stok ?? '0')}">
                     </div>
                     <div class="form-group">
-                        <label class="form-label" for="prd-min">Stok Minimum</label>
+                        <label class="form-label" for="prd-min">${escapeHtml(t('prod_min_label'))}</label>
                         <input type="number" step="any" id="prd-min" name="stok_minimum" class="neu-input" value="${escapeHtml(existing?.stok_minimum ?? '1')}">
                     </div>
                 </div>
                 <div class="form-group">
-                    <label class="form-label" for="prd-kode">Kode / SKU (Opsional)</label>
+                    <label class="form-label" for="prd-kode">${escapeHtml(t('prod_sku_label'))}</label>
                     <input type="text" id="prd-kode" name="kode" class="neu-input" value="${escapeHtml(existing?.kode || '')}" placeholder="SKU-001">
                 </div>
-                <button type="submit" class="btn btn-primary btn-block">Simpan Produk</button>
+                <button type="submit" class="btn btn-primary btn-block">${escapeHtml(t('prod_save_btn'))}</button>
             </form>
         `);
         document.getElementById('prd-nama')?.focus();
@@ -945,15 +1333,15 @@
     function openDeleteConfirmModal(entity, id, name) {
         openModal(`
             <div class="section-header">
-                <h3 class="section-title">Konfirmasi Hapus</h3>
+                <h3 class="section-title">${escapeHtml(t('confirm_del_title'))}</h3>
                 <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
             </div>
             <p style="margin:0 0 14px; color:var(--text-secondary);">
-                Apakah Anda yakin ingin menghapus <strong>${escapeHtml(name)}</strong>?
+                ${escapeHtml(t('confirm_del_msg'))} <strong>${escapeHtml(name)}</strong>?
             </p>
             <div style="display:flex; gap:8px; justify-content:flex-end;">
-                <button type="button" class="btn" data-close-modal="1">Batal</button>
-                <button type="button" class="btn btn-danger" data-confirm-delete="${escapeHtml(entity)}" data-confirm-id="${escapeHtml(id)}">Ya, Hapus</button>
+                <button type="button" class="btn" data-close-modal="1">${escapeHtml(t('btn_cancel'))}</button>
+                <button type="button" class="btn btn-danger" data-confirm-delete="${escapeHtml(entity)}" data-confirm-id="${escapeHtml(id)}">${escapeHtml(t('btn_yes_del'))}</button>
             </div>
         `);
     }
@@ -963,11 +1351,11 @@
         global.__LAST_RECEIPT_TX__ = tx;
         openModal(`
             <div class="section-header">
-                <h3 class="section-title">Detail Nota ${escapeHtml(tx.nomor_nota)}</h3>
+                <h3 class="section-title">${escapeHtml(t('receipt_title'))} ${escapeHtml(tx.nomor_nota)}</h3>
                 <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
             </div>
             <div class="item-meta" style="margin-bottom:8px;">
-                ${escapeHtml(tx.tanggal)} · Metode: ${escapeHtml(tx.metode_bayar)}
+                ${escapeHtml(tx.tanggal)} · ${escapeHtml(t('receipt_method'))}: ${escapeHtml(tx.metode_bayar)}
             </div>
             <div class="list-stack" style="margin-bottom:10px;">
                 ${(tx.items || []).map((it) => `
@@ -977,60 +1365,122 @@
                             <strong>${formatRp(it.subtotal)}</strong>
                         </div>
                         <div class="item-meta">
-                            ${formatQty(it.qty_beli)} ${escapeHtml(it.nama_satuan_beli)} x ${formatRp(it.harga_satuan_beli)} (stok -${formatQty(it.qty_stok_terpakai)})
+                            ${formatQty(it.qty_beli)} ${escapeHtml(it.nama_satuan_beli)} x ${formatRp(it.harga_satuan_beli)} (${escapeHtml(t('stock_label'))} -${formatQty(it.qty_stok_terpakai)})
                         </div>
                     </div>
                 `).join('')}
             </div>
             <div class="checkout-summary" style="margin-bottom:12px;">
-                <div class="sum-row"><span>Subtotal</span><span>${formatRp(tx.subtotal)}</span></div>
+                <div class="sum-row"><span>${escapeHtml(t('subtotal_label'))}</span><span>${formatRp(tx.subtotal)}</span></div>
                 ${Number(tx.diskon) > 0 ? `<div class="sum-row"><span>Diskon</span><span>-${formatRp(tx.diskon)}</span></div>` : ''}
                 <div class="sum-row total"><span>Total</span><span>${formatRp(tx.total_akhir)}</span></div>
-                <div class="sum-row"><span>Bayar</span><span>${formatRp(tx.jumlah_bayar)}</span></div>
-                <div class="sum-row"><span>Kembalian</span><span>${formatRp(tx.kembalian)}</span></div>
+                <div class="sum-row"><span>${escapeHtml(t('receipt_pay'))}</span><span>${formatRp(tx.jumlah_bayar)}</span></div>
+                <div class="sum-row"><span>${escapeHtml(t('change_label'))}</span><span>${formatRp(tx.kembalian)}</span></div>
             </div>
             <div class="form-row">
-                <button type="button" class="btn btn-primary" data-print-paper="58mm">${svg('printer', 15)}<span>Cetak 58mm</span></button>
-                <button type="button" class="btn" data-print-paper="80mm">${svg('printer', 15)}<span>Cetak 80mm</span></button>
+                <button type="button" class="btn btn-primary" data-print-paper="58mm">${svg('printer', 15)}<span>${escapeHtml(t('receipt_print_58'))}</span></button>
+                <button type="button" class="btn" data-print-paper="80mm">${svg('printer', 15)}<span>${escapeHtml(t('receipt_print_80'))}</span></button>
             </div>
         `);
     }
 
     function openSettingsModal() {
         const s = state.settings;
+        const lang = getLang();
         openModal(`
             <div class="section-header">
-                <h3 class="section-title">Pengaturan Aplikasi</h3>
+                <h3 class="section-title">${escapeHtml(t('settings_title'))}</h3>
                 <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
             </div>
 
+            <div class="form-group">
+                <span class="form-label">${escapeHtml(t('settings_lang_label'))}</span>
+                <div class="seg-tabs" style="margin-bottom:0;">
+                    <button type="button" class="seg-tab ${lang === 'id' ? 'active' : ''}" data-set-lang="id">Indonesia</button>
+                    <button type="button" class="seg-tab ${lang === 'en' ? 'active' : ''}" data-set-lang="en">English</button>
+                </div>
+            </div>
+
             <div class="settings-logo-box">
-                <img id="settings-logo-img" class="settings-logo-preview" src="${escapeHtml(s.app_logo_url || 'icons/icon.png')}" alt="Preview Logo">
+                <img id="settings-logo-img" class="settings-logo-preview" src="${escapeHtml(s.app_logo_url || 'icons/icon.png')}" alt="Logo">
                 <div style="flex:1; min-width:0;">
-                    <div class="form-label" style="margin-bottom:4px;">Logo Aplikasi (PNG/JPG/WebP, maks 2MB)</div>
-                    <input type="file" id="settings-logo-file" accept="image/png,image/jpeg,image/webp" class="neu-input" style="padding:5px 8px; min-height:34px; font-size:12px;">
+                    <div class="form-label" style="margin-bottom:6px;">${escapeHtml(t('settings_logo_label'))}</div>
+                    <input type="file" id="settings-logo-file" accept="image/png,image/jpeg,image/webp" hidden>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <label for="settings-logo-file" class="btn btn-sm" style="cursor:pointer;">${escapeHtml(t('settings_logo_pick'))}</label>
+                        <span id="settings-logo-filename" class="item-meta" style="margin:0;"></span>
+                    </div>
                 </div>
             </div>
             <div class="settings-btn-row" style="margin-bottom:14px;">
-                <button type="button" class="btn btn-primary btn-sm" data-action="upload-logo">Simpan Logo</button>
-                <button type="button" class="btn btn-sm" data-action="reset-logo">Reset Default</button>
+                <button type="button" class="btn btn-primary btn-sm" data-action="upload-logo">${escapeHtml(t('settings_logo_save'))}</button>
+                <button type="button" class="btn btn-sm" data-action="reset-logo">${escapeHtml(t('settings_logo_reset'))}</button>
             </div>
 
             <form id="form-settings" novalidate>
                 <div class="form-group">
-                    <label class="form-label" for="set-app-name">Nama Aplikasi / Toko *</label>
+                    <label class="form-label" for="set-app-name">${escapeHtml(t('settings_app_name'))}</label>
                     <input type="text" id="set-app-name" name="app_name" class="neu-input" value="${escapeHtml(s.app_name || '')}" placeholder="Kasir Heidy">
                 </div>
                 <div class="form-group">
-                    <label class="form-label" for="set-app-subtitle">Subjudul / Tagline</label>
+                    <label class="form-label" for="set-app-subtitle">${escapeHtml(t('settings_app_sub'))}</label>
                     <input type="text" id="set-app-subtitle" name="app_subtitle" class="neu-input" value="${escapeHtml(s.app_subtitle || '')}" placeholder="Aplikasi Kasir Offline-First">
                 </div>
                 <div class="form-group">
-                    <label class="form-label" for="set-receipt-footer">Catatan Kaki Struk</label>
+                    <label class="form-label" for="set-receipt-footer">${escapeHtml(t('settings_receipt_footer'))}</label>
                     <input type="text" id="set-receipt-footer" name="receipt_footer" class="neu-input" value="${escapeHtml(s.receipt_footer || '')}" placeholder="Terima kasih telah berbelanja">
                 </div>
-                <button type="submit" class="btn btn-primary btn-block">Simpan Identitas</button>
+                <button type="submit" class="btn btn-primary btn-block" style="margin-bottom:8px;">${escapeHtml(t('settings_save_btn'))}</button>
             </form>
+
+            <button type="button" class="btn btn-block" data-action="open-about">
+                ${svg('info', 15)}
+                <span>${escapeHtml(t('settings_about_btn'))}</span>
+            </button>
+        `);
+    }
+
+    function openAboutModal() {
+        const s = state.settings;
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('about_title'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+
+            <div class="settings-logo-box" style="margin-bottom:12px;">
+                <img class="settings-logo-preview" src="${escapeHtml(s.app_logo_url || 'icons/icon.png')}" alt="Logo">
+                <div>
+                    <div style="font-size:15px; font-weight:700; color:var(--text-primary);">${escapeHtml(s.app_name || 'Kasir Heidy')}</div>
+                    <div class="item-meta">${escapeHtml(s.app_subtitle || 'Aplikasi Kasir Offline-First')}</div>
+                    <span class="badge" style="margin-top:4px;">${escapeHtml(t('about_version'))} ${escapeHtml(APP_VERSION)}</span>
+                </div>
+            </div>
+
+            <p style="margin:0 0 12px; color:var(--text-secondary); line-height:1.5;">
+                ${escapeHtml(t('about_desc'))}
+            </p>
+
+            <div class="neu-card-in" style="margin-bottom:12px;">
+                <div class="form-label" style="margin-bottom:6px;">${escapeHtml(t('about_features_title'))}</div>
+                <ul style="margin:0; padding-left:18px; color:var(--text-secondary); font-size:12px; display:flex; flex-direction:column; gap:4px;">
+                    <li>${escapeHtml(t('about_feat_1'))}</li>
+                    <li>${escapeHtml(t('about_feat_2'))}</li>
+                    <li>${escapeHtml(t('about_feat_3'))}</li>
+                    <li>${escapeHtml(t('about_feat_4'))}</li>
+                </ul>
+            </div>
+
+            <div class="neu-card-in">
+                <div class="form-label" style="margin-bottom:4px;">${escapeHtml(t('install_title'))}</div>
+                <div class="item-meta" style="margin-bottom:8px;">
+                    ${escapeHtml(typeof global.isStandalonePwa === 'function' && global.isStandalonePwa() ? t('install_already') : t('install_desc'))}
+                </div>
+                ${typeof global.isStandalonePwa === 'function' && global.isStandalonePwa()
+                    ? ''
+                    : `<button type="button" class="btn btn-primary btn-block" data-action="install-pwa">${svg('download', 15)}<span>${escapeHtml(t('install_btn'))}</span></button>`
+                }
+            </div>
         `);
     }
 
@@ -1038,7 +1488,7 @@
         const fileInput = document.getElementById('settings-logo-file');
         const file = fileInput && fileInput.files ? fileInput.files[0] : null;
         if (!file) {
-            showToast('Pilih file gambar logo terlebih dahulu.', 'error');
+            showToast(t('err_logo_pick'), 'error');
             if (fileInput) fileInput.focus();
             return;
         }
@@ -1047,7 +1497,7 @@
         await withButtonLoading(btn, async () => {
             const res = await apiUpload('upload_logo', fd);
             if (!res.ok || !res.data) {
-                showToast(res.message || 'Gagal mengunggah logo.', 'error');
+                showToast(res.message || t('err_logo_upload'), 'error');
                 return;
             }
             state.settings = Object.assign({}, DEFAULT_SETTINGS, res.data);
@@ -1055,7 +1505,7 @@
             const preview = document.getElementById('settings-logo-img');
             if (preview) preview.src = state.settings.app_logo_url + '?v=' + Date.now();
             renderApp();
-            showToast('Logo berhasil diperbarui.', 'success');
+            showToast(t('logo_updated'), 'success');
         });
     }
 
@@ -1063,7 +1513,7 @@
         await withButtonLoading(btn, async () => {
             const res = await apiRequest('reset_logo', 'POST', {});
             if (!res.ok || !res.data) {
-                showToast(res.message || 'Gagal mereset logo.', 'error');
+                showToast(res.message || t('err_logo_upload'), 'error');
                 return;
             }
             state.settings = Object.assign({}, DEFAULT_SETTINGS, res.data);
@@ -1071,7 +1521,7 @@
             const preview = document.getElementById('settings-logo-img');
             if (preview) preview.src = state.settings.app_logo_url;
             renderApp();
-            showToast('Logo dikembalikan ke default.', 'success');
+            showToast(t('logo_reset_ok'), 'success');
         });
     }
 
@@ -1090,6 +1540,113 @@
             const ptabBtn = e.target.closest('[data-ptab]');
             if (ptabBtn) {
                 state.produkTab = ptabBtn.getAttribute('data-ptab');
+                state.produkSearch = '';
+                renderApp();
+                return;
+            }
+
+            const rperiodBtn = e.target.closest('[data-rperiod]');
+            if (rperiodBtn) {
+                state.riwayatPeriod = rperiodBtn.getAttribute('data-rperiod');
+                renderApp();
+                return;
+            }
+
+            const rmethodBtn = e.target.closest('[data-rmethod]');
+            if (rmethodBtn) {
+                state.riwayatMethod = rmethodBtn.getAttribute('data-rmethod');
+                document.querySelectorAll('[data-rmethod]').forEach((b) => {
+                    b.classList.toggle('active', b.getAttribute('data-rmethod') === state.riwayatMethod);
+                });
+                renderRiwayatListRegion();
+                return;
+            }
+
+            const langBtn = e.target.closest('[data-set-lang]');
+            if (langBtn) {
+                const newLang = langBtn.getAttribute('data-set-lang');
+                setLang(newLang);
+                await setPref('language', newLang);
+                renderApp();
+                openSettingsModal();
+                return;
+            }
+
+            const catFilterBtn = e.target.closest('[data-cat-filter]');
+            if (catFilterBtn) {
+                state.kasirCatFilter = catFilterBtn.getAttribute('data-cat-filter');
+                renderApp();
+                return;
+            }
+
+            const pcatFilterBtn = e.target.closest('[data-pcat-filter]');
+            if (pcatFilterBtn) {
+                state.produkCatFilter = pcatFilterBtn.getAttribute('data-pcat-filter');
+                document.querySelectorAll('[data-pcat-filter]').forEach((b) => {
+                    b.classList.toggle('active', b.getAttribute('data-pcat-filter') === state.produkCatFilter);
+                });
+                renderProdukListRegion();
+                return;
+            }
+
+            const pickGrupBtn = e.target.closest('[data-pick-grup]');
+            if (pickGrupBtn) {
+                const grup = pickGrupBtn.getAttribute('data-pick-grup');
+                const hidden = document.getElementById('sat-grup');
+                if (hidden) hidden.value = grup;
+                document.querySelectorAll('[data-pick-grup]').forEach((b) => {
+                    b.classList.toggle('active', b.getAttribute('data-pick-grup') === grup);
+                });
+                updateSatuanPreview();
+                return;
+            }
+
+            const sgrpFilterBtn = e.target.closest('[data-sgrp-filter]');
+            if (sgrpFilterBtn) {
+                state.satuanGrupFilter = sgrpFilterBtn.getAttribute('data-sgrp-filter');
+                document.querySelectorAll('[data-sgrp-filter]').forEach((b) => {
+                    b.classList.toggle('active', b.getAttribute('data-sgrp-filter') === state.satuanGrupFilter);
+                });
+                renderProdukListRegion();
+                return;
+            }
+
+            const quickFactorBtn = e.target.closest('[data-quick-factor]');
+            if (quickFactorBtn) {
+                const fInput = document.getElementById('sat-faktor');
+                if (fInput) {
+                    fInput.value = quickFactorBtn.getAttribute('data-quick-factor');
+                    updateSatuanPreview();
+                }
+                return;
+            }
+
+            const stepBtn = e.target.closest('[data-step-idx]');
+            if (stepBtn) {
+                const idx = Number(stepBtn.getAttribute('data-step-idx'));
+                const delta = Number(stepBtn.getAttribute('data-step-delta'));
+                if (state.cart[idx]) {
+                    const nextVal = Math.max(0.1, Math.round((Number(state.cart[idx].qtyBeli) + delta) * 100) / 100);
+                    state.cart[idx].qtyBeli = nextVal;
+                    renderApp();
+                }
+                return;
+            }
+
+            const pickUnitBtn = e.target.closest('[data-pick-unit]');
+            if (pickUnitBtn) {
+                const idx = Number(pickUnitBtn.getAttribute('data-pick-unit'));
+                const unitId = pickUnitBtn.getAttribute('data-unit-id');
+                if (state.cart[idx] && unitId) {
+                    state.cart[idx].satuanBeliId = unitId;
+                    renderApp();
+                }
+                return;
+            }
+
+            const metodeBtn = e.target.closest('[data-set-metode]');
+            if (metodeBtn) {
+                state.metodeBayar = metodeBtn.getAttribute('data-set-metode');
                 renderApp();
                 return;
             }
@@ -1099,6 +1656,15 @@
                 const act = actionBtn.getAttribute('data-action');
                 if (act === 'toggle-theme') toggleTheme();
                 else if (act === 'open-settings') openSettingsModal();
+                else if (act === 'open-about') openAboutModal();
+                else if (act === 'install-pwa') {
+                    const installed = typeof global.triggerInstallPrompt === 'function'
+                        ? await global.triggerInstallPrompt()
+                        : false;
+                    if (!installed) {
+                        showToast(t('install_manual_hint'), 'info');
+                    }
+                }
                 else if (act === 'upload-logo') handleUploadLogo(actionBtn);
                 else if (act === 'reset-logo') handleResetLogo(actionBtn);
                 else if (act === 'sync-now') syncNow(false);
@@ -1181,20 +1747,28 @@
                 await withButtonLoading(confirmDel, async () => {
                     const tableMap = { category: 'categories', unit: 'units', product: 'products' };
                     const actionMap = { category: 'delete_category', unit: 'delete_unit', product: 'delete_product' };
-                    await db[tableMap[entity]].delete(id);
                     const res = await apiRequest(actionMap[entity], 'POST', { id });
-                    if (!res.ok) await Sync.enqueue(entity, actionMap[entity], { id });
+                    if (!res.ok && !res.offline) {
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    await db[tableMap[entity]].delete(id);
+                    if (res.offline) {
+                        await Sync.enqueue(entity, actionMap[entity], { id });
+                        showToast(t('saved_offline'), 'info');
+                    } else {
+                        showToast(t('data_deleted'), 'success');
+                    }
                     await loadLocalData();
                     closeModal();
                     renderApp();
-                    showToast('Data berhasil dihapus.', 'success');
                 });
                 return;
             }
 
             const viewTx = e.target.closest('[data-view-tx]');
             if (viewTx) {
-                const tx = state.transactions.find((t) => t.id === viewTx.getAttribute('data-view-tx'));
+                const tx = state.transactions.find((item) => item.id === viewTx.getAttribute('data-view-tx'));
                 openReceiptModal(tx);
                 return;
             }
@@ -1218,14 +1792,12 @@
                 if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
             } else if (e.target.id === 'produk-search-input') {
                 state.produkSearch = e.target.value;
-                renderProdukView(document.getElementById('app-main'));
-                const el = document.getElementById('produk-search-input');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+                renderProdukListRegion();
+            } else if (e.target.id === 'sat-kode' || e.target.id === 'sat-faktor') {
+                updateSatuanPreview();
             } else if (e.target.id === 'riwayat-search-input') {
                 state.riwayatSearch = e.target.value;
-                renderRiwayatView(document.getElementById('app-main'));
-                const el = document.getElementById('riwayat-search-input');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+                renderRiwayatListRegion();
             } else if (e.target.id === 'kasir-diskon') {
                 state.diskon = Number(e.target.value) || 0;
                 renderApp();
@@ -1238,12 +1810,19 @@
         });
 
         document.addEventListener('change', (e) => {
-            if (e.target.id === 'kasir-cat-filter') {
-                state.kasirCatFilter = e.target.value;
-                renderApp();
-            } else if (e.target.id === 'kasir-metode') {
-                state.metodeBayar = e.target.value;
-                renderApp();
+            if (e.target.id === 'settings-logo-file') {
+                const file = e.target.files && e.target.files[0];
+                const nameEl = document.getElementById('settings-logo-filename');
+                const preview = document.getElementById('settings-logo-img');
+                if (!file) return;
+                if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+                    showToast(t('settings_logo_invalid'), 'error');
+                    e.target.value = '';
+                    if (nameEl) nameEl.textContent = '';
+                    return;
+                }
+                if (nameEl) nameEl.textContent = file.name;
+                if (preview) preview.src = URL.createObjectURL(file);
             } else if (e.target.hasAttribute('data-cart-qty')) {
                 const idx = Number(e.target.getAttribute('data-cart-qty'));
                 if (state.cart[idx]) {
@@ -1259,9 +1838,16 @@
             }
         });
 
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                closeModal();
+            }
+        });
+
         document.addEventListener('submit', async (e) => {
             const form = e.target;
-            if (!['form-kategori', 'form-satuan', 'form-produk', 'form-settings'].includes(form.id)) return;
+            const formId = form && form.getAttribute ? form.getAttribute('id') : '';
+            if (!['form-kategori', 'form-satuan', 'form-produk', 'form-settings'].includes(formId)) return;
             e.preventDefault();
             clearFormErrors(form);
 
@@ -1269,9 +1855,9 @@
             const raw = Object.fromEntries(fd.entries());
             const submitBtn = form.querySelector('button[type="submit"]');
 
-            if (form.id === 'form-kategori') {
+            if (formId === 'form-kategori') {
                 if (!raw.nama.trim()) {
-                    showFormErrors(form, { nama: ['Nama kategori wajib diisi.'] });
+                    showFormErrors(form, { nama: [t('err_cat_name')] });
                     return;
                 }
                 const record = {
@@ -1280,19 +1866,28 @@
                     keterangan: raw.keterangan.trim() || null
                 };
                 await withButtonLoading(submitBtn, async () => {
-                    await db.categories.put(record);
                     const res = await apiRequest('save_category', 'POST', record);
-                    if (!res.ok) await Sync.enqueue('category', 'save_category', record);
+                    if (!res.ok && !res.offline) {
+                        if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    await db.categories.put(res.data || record);
+                    if (res.offline) {
+                        await Sync.enqueue('category', 'save_category', record);
+                        showToast(t('saved_offline'), 'info');
+                    } else {
+                        showToast(t('cat_saved'), 'success');
+                    }
                     await loadLocalData();
                     closeModal();
                     renderApp();
-                    showToast('Kategori berhasil disimpan.', 'success');
                 });
-            } else if (form.id === 'form-satuan') {
+            } else if (formId === 'form-satuan') {
                 const errs = {};
-                if (!raw.nama.trim()) errs.nama = ['Nama satuan wajib diisi.'];
-                if (!raw.kode.trim()) errs.kode = ['Kode satuan wajib diisi.'];
-                if (!raw.faktor_dasar || Number(raw.faktor_dasar) <= 0) errs.faktor_dasar = ['Faktor dasar harus lebih dari 0.'];
+                if (!raw.nama.trim()) errs.nama = [t('err_unit_name')];
+                if (!raw.kode.trim()) errs.kode = [t('err_unit_code')];
+                if (!raw.faktor_dasar || Number(raw.faktor_dasar) <= 0) errs.faktor_dasar = [t('err_unit_factor')];
                 if (Object.keys(errs).length) {
                     showFormErrors(form, errs);
                     return;
@@ -1305,21 +1900,30 @@
                     faktor_dasar: Number(raw.faktor_dasar)
                 };
                 await withButtonLoading(submitBtn, async () => {
-                    await db.units.put(record);
                     const res = await apiRequest('save_unit', 'POST', record);
-                    if (!res.ok) await Sync.enqueue('unit', 'save_unit', record);
+                    if (!res.ok && !res.offline) {
+                        if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    await db.units.put(res.data || record);
+                    if (res.offline) {
+                        await Sync.enqueue('unit', 'save_unit', record);
+                        showToast(t('saved_offline'), 'info');
+                    } else {
+                        showToast(t('unit_saved'), 'success');
+                    }
                     await loadLocalData();
                     closeModal();
                     renderApp();
-                    showToast('Satuan berhasil disimpan.', 'success');
                 });
-            } else if (form.id === 'form-produk') {
+            } else if (formId === 'form-produk') {
                 const errs = {};
-                if (!raw.nama.trim()) errs.nama = ['Nama produk wajib diisi.'];
-                if (!raw.kategori_id) errs.kategori_id = ['Kategori produk wajib dipilih.'];
-                if (!raw.satuan_dasar_id) errs.satuan_dasar_id = ['Satuan dasar wajib dipilih.'];
-                if (raw.harga_jual === '' || Number(raw.harga_jual) < 0) errs.harga_jual = ['Harga jual wajib diisi.'];
-                if (raw.stok === '' || Number(raw.stok) < 0) errs.stok = ['Stok wajib diisi.'];
+                if (!raw.nama.trim()) errs.nama = [t('err_prod_name')];
+                if (!raw.kategori_id) errs.kategori_id = [t('err_prod_cat')];
+                if (!raw.satuan_dasar_id) errs.satuan_dasar_id = [t('err_prod_unit')];
+                if (raw.harga_jual === '' || Number(raw.harga_jual) < 0) errs.harga_jual = [t('err_prod_price')];
+                if (raw.stok === '' || Number(raw.stok) < 0) errs.stok = [t('err_prod_stock')];
                 if (Object.keys(errs).length) {
                     showFormErrors(form, errs);
                     return;
@@ -1345,17 +1949,26 @@
                     satuan_faktor: sat?.faktor_dasar || 1
                 };
                 await withButtonLoading(submitBtn, async () => {
-                    await db.products.put(record);
                     const res = await apiRequest('save_product', 'POST', record);
-                    if (!res.ok) await Sync.enqueue('product', 'save_product', record);
+                    if (!res.ok && !res.offline) {
+                        if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    await db.products.put(Object.assign({}, record, res.data || {}));
+                    if (res.offline) {
+                        await Sync.enqueue('product', 'save_product', record);
+                        showToast(t('saved_offline'), 'info');
+                    } else {
+                        showToast(t('prod_saved'), 'success');
+                    }
                     await loadLocalData();
                     closeModal();
                     renderApp();
-                    showToast('Produk berhasil disimpan.', 'success');
                 });
-            } else if (form.id === 'form-settings') {
+            } else if (formId === 'form-settings') {
                 if (!raw.app_name.trim()) {
-                    showFormErrors(form, { app_name: ['Nama aplikasi wajib diisi.'] });
+                    showFormErrors(form, { app_name: [t('err_app_name')] });
                     return;
                 }
                 const payload = {
@@ -1369,11 +1982,11 @@
                     const res = await apiRequest('save_settings', 'POST', payload);
                     if (!res.ok) {
                         await Sync.enqueue('settings', 'save_settings', payload);
-                        showToast('Identitas tersimpan offline & akan disinkronkan.', 'info');
+                        showToast(t('settings_saved_offline'), 'info');
                     } else {
                         if (res.data) state.settings = Object.assign({}, DEFAULT_SETTINGS, res.data);
                         await setPref('settings', state.settings);
-                        showToast('Identitas aplikasi berhasil disimpan.', 'success');
+                        showToast(t('settings_saved_ok'), 'success');
                     }
                     closeModal();
                     renderApp();

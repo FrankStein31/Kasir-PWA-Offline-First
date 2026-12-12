@@ -39,15 +39,15 @@
     async function pullBootstrap() {
         const res = await request('bootstrap', 'GET');
         if (!res.ok || !res.data) {
-            return { ok: false, offline: res.offline };
+            return { ok: false, offline: res.offline, serverDown: Boolean(res.serverDown) };
         }
 
         const pending = await getPendingCount();
         if (pending > 0) {
-            return { ok: true, skippedOverwrite: true };
+            return { ok: true, skippedOverwrite: true, appVersion: res.data.app_version || null };
         }
 
-        const { categories = [], units = [], products = [], transactions = [], settings = null } = res.data;
+        const { categories = [], units = [], products = [], transactions = [], settings = null, app_version = null } = res.data;
 
         await db.transaction('rw', db.categories, db.units, db.products, db.transactions, db.appPrefs, async () => {
             await db.categories.clear();
@@ -67,16 +67,22 @@
             }
         });
 
-        return { ok: true, data: res.data };
+        return { ok: true, data: res.data, appVersion: app_version };
     }
 
     async function syncAll() {
         const flushRes = await flushQueue();
         if (flushRes.stoppedOffline) {
-            return { ok: false, offline: true, synced: flushRes.synced };
+            return { ok: false, offline: true, serverDown: true, synced: flushRes.synced };
         }
         const pullRes = await pullBootstrap();
-        return { ok: pullRes.ok, offline: Boolean(pullRes.offline), synced: flushRes.synced };
+        return {
+            ok: pullRes.ok,
+            offline: Boolean(pullRes.offline),
+            serverDown: Boolean(pullRes.serverDown),
+            synced: flushRes.synced,
+            appVersion: pullRes.appVersion || null
+        };
     }
 
     global.KasirSync = {

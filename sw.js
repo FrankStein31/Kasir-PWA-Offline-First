@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kasir-heidy-v118';
+const CACHE_NAME = 'kasir-heidy-v119-auto-update';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -23,10 +23,16 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return Promise.allSettled(
-        APP_SHELL_ASSETS.map((url) => cache.add(url).catch(() => null))
+        APP_SHELL_ASSETS.map((url) => cache.add(new Request(url, { cache: 'reload' })).catch(() => null))
       );
     }).then(() => self.skipWaiting())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {

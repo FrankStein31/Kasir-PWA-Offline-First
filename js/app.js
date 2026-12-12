@@ -209,8 +209,25 @@
             state.isOnline = !res.offline;
             await loadLocalData();
             renderApp();
-            if (!silent && res.ok) {
-                showToast(t('sync_done'), 'success');
+
+            if (res.appVersion && res.appVersion !== APP_VERSION) {
+                const guardKey = `kasir_updating_${res.appVersion}`;
+                if (!sessionStorage.getItem(guardKey)) {
+                    sessionStorage.setItem(guardKey, '1');
+                    showToast(t('update_found_reloading'), 'info');
+                    if (typeof global.applyAppUpdateHardRefresh === 'function') {
+                        setTimeout(() => global.applyAppUpdateHardRefresh(), 900);
+                    }
+                    return;
+                }
+            }
+
+            if (!silent) {
+                if (res.ok) {
+                    showToast(t('sync_done'), 'success');
+                } else {
+                    showToast(t('server_unavailable'), 'info');
+                }
             }
         } finally {
             state.isSyncing = false;
@@ -1674,7 +1691,7 @@
                 </ul>
             </div>
 
-            <div class="neu-card-in">
+            <div class="neu-card-in" style="margin-bottom:10px;">
                 <div class="form-label" style="margin-bottom:4px;">${escapeHtml(t('install_title'))}</div>
                 <div class="item-meta" style="margin-bottom:8px;">
                     ${escapeHtml(typeof global.isStandalonePwa === 'function' && global.isStandalonePwa() ? t('install_already') : t('install_desc'))}
@@ -1684,7 +1701,38 @@
                     : `<button type="button" class="btn btn-primary btn-block" data-action="install-pwa">${svg('download', 15)}<span>${escapeHtml(t('install_btn'))}</span></button>`
                 }
             </div>
+
+            <button type="button" id="btn-check-update" class="btn btn-block" data-action="check-update">
+                ${svg('sync', 15)}
+                <span>${escapeHtml(t('check_update_btn'))}</span>
+            </button>
         `);
+    }
+
+    async function handleCheckUpdate(btn) {
+        if (!navigator.onLine) {
+            showToast(t('update_offline'), 'info');
+            return;
+        }
+        await withButtonLoading(btn, async () => {
+            const pingRes = await apiRequest('ping', 'GET');
+            if (!pingRes.ok || pingRes.serverDown) {
+                showToast(t('server_unavailable'), 'info');
+                return;
+            }
+            const serverVer = pingRes.data && pingRes.data.app_version;
+            const hasSwUpdate = typeof global.checkForAppUpdate === 'function'
+                ? await global.checkForAppUpdate()
+                : false;
+            if ((serverVer && serverVer !== APP_VERSION) || hasSwUpdate) {
+                showToast(t('update_found_reloading'), 'info');
+                if (typeof global.applyAppUpdateHardRefresh === 'function') {
+                    setTimeout(() => global.applyAppUpdateHardRefresh(), 800);
+                }
+            } else {
+                showToast(t('update_latest'), 'success');
+            }
+        });
     }
 
     async function handleUploadLogo(btn) {
@@ -1895,6 +1943,7 @@
                 if (act === 'toggle-theme') toggleTheme();
                 else if (act === 'open-settings') openSettingsModal();
                 else if (act === 'open-about') openAboutModal();
+                else if (act === 'check-update') handleCheckUpdate(actionBtn);
                 else if (act === 'install-pwa') {
                     const installed = typeof global.triggerInstallPrompt === 'function'
                         ? await global.triggerInstallPrompt()

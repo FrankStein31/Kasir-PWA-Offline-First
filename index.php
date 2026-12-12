@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
-define('APP_VERSION', '1.0.3');
 
+require_once __DIR__ . '/backend/config/app.php';
 require_once __DIR__ . '/backend/config/database.php';
 require_once __DIR__ . '/backend/repositories/pengaturan-repository.php';
 

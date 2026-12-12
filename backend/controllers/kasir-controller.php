@@ -9,7 +9,10 @@ function handleApiRequest(PDO $pdo, string $action, string $method, array $input
 {
     switch ($action) {
         case 'ping':
-            jsonResponse(200, true, 'Server siap.', ['time' => date('c')]);
+            jsonResponse(200, true, 'Server siap.', [
+                'time' => date('c'),
+                'app_version' => defined('APP_VERSION') ? APP_VERSION : '1.0.4',
+            ]);
 
         case 'bootstrap':
             jsonResponse(200, true, 'Data berhasil dimuat.', serviceBootstrapData($pdo));

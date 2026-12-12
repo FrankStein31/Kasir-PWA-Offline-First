@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 date_default_timezone_set('Asia/Jakarta');
 
+require_once __DIR__ . '/backend/config/app.php';
 require_once __DIR__ . '/backend/config/database.php';
 require_once __DIR__ . '/backend/helpers/ulid.php';
 require_once __DIR__ . '/backend/helpers/response.php';

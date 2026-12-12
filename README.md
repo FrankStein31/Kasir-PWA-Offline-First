@@ -1,5 +1,7 @@
 # Kasir PWA Offline-First
 
+Live demo: [https://pos-pwa.rf.gd/](https://pos-pwa.rf.gd/)
+
 Aplikasi kasir (*Point of Sale*) berbasis **Progressive Web App (PWA)** yang cepat, ringan, dan bekerja **100% offline** menggunakan **IndexedDB (`Dexie.js`)** dengan sinkronisasi otomatis ke **MySQL (`PHP PDO`)**. Dirancang dengan antarmuka *Phone-First Neumorphism* (Mode Terang & Gelap) serta dukungan konversi satuan & harga otomatis.
 
 ---

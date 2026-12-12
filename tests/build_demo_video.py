@@ -20,6 +20,7 @@ os.makedirs(OUT_DIR, exist_ok=True)
 
 URL = "https://kasirheidy.test"
 OUT_MP4 = os.path.join(OUT_DIR, "kasir-pwa-demo.mp4")
+OUT_GIF = os.path.join(OUT_DIR, "kasir-pwa-demo.gif")
 
 
 def record_app_clips():
@@ -281,7 +282,7 @@ def render_studio_scenes(c1, c2, c3):
 
   <div class="watermark">
     <img src="{logo_url}" alt="Logo">
-    <span>Kasir PWA Offline-First</span>
+    <span>Kasir PWA Offline-First · Dibuat oleh Frankie Steinlie</span>
   </div>
 
   <!-- Scene 1: Opening -->
@@ -355,11 +356,11 @@ def render_studio_scenes(c1, c2, c3):
     <div class="glass-card open-wrap">
       <img class="logo-lg" src="{logo_url}" alt="Logo">
       <h1>Kasir PWA Offline-First</h1>
-      <p class="sub">Siap Dipasang di HP &amp; Desktop — Native PHP, MySQL PDO, &amp; Dexie.js</p>
+      <p class="sub">Dibuat oleh <strong>Frankie Steinlie</strong> (@FrankStein31)</p>
       <div class="pill-row">
         <span class="pill">Installable PWA</span>
         <span class="pill">Bilingual ID / EN</span>
-        <span class="pill">Open Source Ready</span>
+        <span class="pill">PHP + MySQL + Dexie.js</span>
       </div>
     </div>
   </div>
@@ -417,6 +418,15 @@ def render_studio_scenes(c1, c2, c3):
         "-c:a", "aac", "-b:a", "160k", "-shortest",
         "-movflags", "+faststart",
         OUT_MP4
+    ], check=True)
+
+    # Buat GIF ringan (800px, 10fps) agar langsung tampil & berputar inline di GitHub README
+    subprocess.run([
+        "ffmpeg", "-y",
+        "-i", OUT_MP4,
+        "-vf", "fps=10,scale=800:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer",
+        "-loop", "0",
+        OUT_GIF
     ], check=True)
 
 

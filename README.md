@@ -4,9 +4,11 @@ Aplikasi kasir (*Point of Sale*) berbasis **Progressive Web App (PWA)** yang cep
 
 ---
 
-## Video Demo (1080p)
+## Video Demo
 
-- [Lihat Video Demo — Kasir PWA Offline-First (MP4)](docs/demo/kasir-pwa-demo.mp4)
+![Demo Kasir PWA Offline-First](docs/demo/kasir-pwa-demo.gif)
+
+- [Unduh / Putar Video Full HD 1080p (MP4)](https://github.com/FrankStein31/Kasir-PWA-Offline-First/raw/main/docs/demo/kasir-pwa-demo.mp4)
 
 ---
 
@@ -88,3 +90,7 @@ Untuk memperbarui seluruh screenshot showcase di `docs/screenshots/`:
 ```bash
 python tests/capture-showcase.py
 ```
+
+---
+
+Dibuat oleh **Frankie Steinlie** ([@FrankStein31](https://github.com/FrankStein31))

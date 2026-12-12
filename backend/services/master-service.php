@@ -115,6 +115,16 @@ function serviceDeleteProduk(PDO $pdo, string $id): void
     repoDeleteProduk($pdo, $id, date('Y-m-d H:i:s'));
 }
 
+function serviceAddProdukStok(PDO $pdo, string $id, float $qtyTambah): array
+{
+    $produk = repoFindProdukById($pdo, $id);
+    if ($produk === null) {
+        throw new RuntimeException('Produk tidak ditemukan.');
+    }
+    repoAddProdukStok($pdo, $id, $qtyTambah, date('Y-m-d H:i:s'));
+    return repoFindProdukById($pdo, $id) ?? $produk;
+}
+
 function serviceSaveSettings(PDO $pdo, array $input): array
 {
     $now = date('Y-m-d H:i:s');

@@ -126,3 +126,17 @@ function repoDecrementProdukStok(PDO $pdo, string $id, float $qtyTerpakai, strin
         ':now' => $now,
     ]);
 }
+
+function repoAddProdukStok(PDO $pdo, string $id, float $qtyTambah, string $now): void
+{
+    $stmt = $pdo->prepare(
+        'UPDATE kasir_produk_datas
+         SET kpd_stok = COALESCE(kpd_stok, 0) + :qty, kpd_updated_at = :now
+         WHERE id = :id AND kpd_deleted_at IS NULL'
+    );
+    $stmt->execute([
+        ':id' => $id,
+        ':qty' => $qtyTambah,
+        ':now' => $now,
+    ]);
+}

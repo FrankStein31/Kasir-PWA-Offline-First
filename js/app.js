@@ -10,7 +10,7 @@
     const { db, generateUlid, generateUuid, getPref, setPref } = global.KasirDB;
     const { request: apiRequest, upload: apiUpload } = global.KasirAPI;
     const Sync = global.KasirSync;
-    const { getSatuanSeGrup, hitungKonversi } = global.KasirKonversi;
+    const { getSatuanSeGrup, hitungKonversi, clampQtyToStock } = global.KasirKonversi;
     const { printStruk } = global.KasirPrint;
 
     const DEFAULT_SETTINGS = {
@@ -31,6 +31,7 @@
         cart: [],               // [{ produkId, satuanBeliId, qtyBeli }]
         kasirSearch: '',
         kasirCatFilter: 'all',
+        kasirMobileTab: 'catalog', // 'catalog' | 'cart'
         produkSearch: '',
         produkCatFilter: 'all',
         satuanGrupFilter: 'all',
@@ -250,9 +251,12 @@
     // =========================================================================
     // Render Shell & Navigasi
     // =========================================================================
-    function renderApp() {
+    function renderApp(resetScroll = false) {
         const root = document.getElementById('app-root');
         if (!root) return;
+
+        const prevMain = document.getElementById('app-main');
+        const prevScroll = (!resetScroll && prevMain) ? prevMain.scrollTop : 0;
 
         const isDark = (document.documentElement.getAttribute('data-theme') || 'light') === 'dark';
         const appName = state.settings.app_name || 'Kasir Heidy';
@@ -311,37 +315,77 @@
         else if (state.view === 'view-kasir') renderKasirView(main);
         else if (state.view === 'view-produk') renderProdukView(main);
         else if (state.view === 'view-riwayat') renderRiwayatView(main);
+
+        if (!resetScroll && prevScroll > 0 && main) {
+            main.scrollTop = prevScroll;
+        }
     }
 
     // =========================================================================
     // View 1: Dashboard
     // =========================================================================
+    function formatDeltaText(cur, prev, suffix) {
+        if (prev <= 0 && cur <= 0) return { text: `0% ${suffix}`, cls: '' };
+        if (prev <= 0 && cur > 0) return { text: `+100% ${suffix}`, cls: 'up' };
+        const pct = Math.round(((cur - prev) / prev) * 100);
+        if (pct > 0) return { text: `+${pct}% ${suffix}`, cls: 'up' };
+        if (pct < 0) return { text: `${pct}% ${suffix}`, cls: 'down' };
+        return { text: `0% ${suffix}`, cls: '' };
+    }
+
     function renderDashboardView(container) {
+        const now = new Date();
         const today = todayISO();
+        const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+        const yesterday = toISODate(yesterdayDate);
         const monthPrefix = today.slice(0, 7);
+        const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        const prevMonthPrefix = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
 
         const txToday = state.transactions.filter((tx) => String(tx.tanggal || '').startsWith(today));
+        const txYesterday = state.transactions.filter((tx) => String(tx.tanggal || '').startsWith(yesterday));
         const txMonth = state.transactions.filter((tx) => String(tx.tanggal || '').startsWith(monthPrefix));
+        const txPrevMonth = state.transactions.filter((tx) => String(tx.tanggal || '').startsWith(prevMonthPrefix));
 
         const incomeToday = txToday.reduce((sum, tx) => sum + Number(tx.total_akhir || 0), 0);
+        const incomeYesterday = txYesterday.reduce((sum, tx) => sum + Number(tx.total_akhir || 0), 0);
         const incomeMonth = txMonth.reduce((sum, tx) => sum + Number(tx.total_akhir || 0), 0);
-        const lowStockProducts = state.products.filter((p) => Number(p.stok || 0) <= Number(p.stok_minimum || 0));
+        const incomePrevMonth = txPrevMonth.reduce((sum, tx) => sum + Number(tx.total_akhir || 0), 0);
+
+        const todayDelta = formatDeltaText(incomeToday, incomeYesterday, t('vs_yesterday'));
+        const monthDelta = formatDeltaText(incomeMonth, incomePrevMonth, t('vs_last_month'));
+
+        const lowStockProducts = state.products
+            .filter((p) => Number(p.stok || 0) <= Number(p.stok_minimum || 0))
+            .sort((a, b) => Number(a.stok || 0) - Number(b.stok || 0));
+
+        let week7Sum = 0;
+        for (let i = 6; i >= 0; i--) {
+            const d = new Date();
+            d.setDate(d.getDate() - i);
+            const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            week7Sum += state.transactions
+                .filter((tx) => String(tx.tanggal || '').startsWith(iso))
+                .reduce((acc, tx) => acc + Number(tx.total_akhir || 0), 0);
+        }
 
         container.innerHTML = `
             <div class="kpi-grid">
                 <div class="neu-card kpi-card">
                     <span class="kpi-label">${escapeHtml(t('kpi_income_today'))}</span>
                     <span class="kpi-value accent">${formatRp(incomeToday)}</span>
+                    <span class="kpi-delta ${todayDelta.cls}">${escapeHtml(todayDelta.text)}</span>
                 </div>
-                <div class="neu-card kpi-card">
+                <div class="neu-card kpi-card" style="cursor:pointer;" data-nav="view-riwayat">
                     <span class="kpi-label">${escapeHtml(t('kpi_income_month'))}</span>
                     <span class="kpi-value success">${formatRp(incomeMonth)}</span>
+                    <span class="kpi-delta ${monthDelta.cls}">${escapeHtml(monthDelta.text)}</span>
                 </div>
-                <div class="neu-card kpi-card">
+                <div class="neu-card kpi-card" style="cursor:pointer;" data-nav="view-riwayat">
                     <span class="kpi-label">${escapeHtml(t('kpi_tx_today'))}</span>
                     <span class="kpi-value">${txToday.length} ${escapeHtml(t('unit_nota'))}</span>
                 </div>
-                <div class="neu-card kpi-card">
+                <div class="neu-card kpi-card" style="cursor:pointer;" data-nav="view-produk">
                     <span class="kpi-label">${escapeHtml(t('kpi_low_stock'))}</span>
                     <span class="kpi-value ${lowStockProducts.length > 0 ? 'warning' : ''}">${lowStockProducts.length} ${escapeHtml(t('unit_produk'))}</span>
                 </div>
@@ -350,6 +394,7 @@
             <div class="neu-card" style="margin-bottom: 12px;">
                 <div class="section-header">
                     <h2 class="section-title">${escapeHtml(t('chart_title'))}</h2>
+                    <span class="badge">${formatRp(week7Sum)}</span>
                 </div>
                 <div class="chart-wrap">
                     <canvas id="income-chart"></canvas>
@@ -359,19 +404,29 @@
             <div class="neu-card">
                 <div class="section-header">
                     <h2 class="section-title">${escapeHtml(t('low_stock_title'))}</h2>
+                    ${lowStockProducts.length > 0 ? `<span class="badge badge-warn">${lowStockProducts.length}</span>` : ''}
                 </div>
                 ${lowStockProducts.length === 0
                     ? `<div class="empty-state">${escapeHtml(t('low_stock_empty'))}</div>`
-                    : `<div class="list-stack">
-                        ${lowStockProducts.slice(0, 8).map((p) => `
-                            <div class="neu-card-in item-card">
-                                <div class="item-info">
-                                    <div class="item-title">${escapeHtml(p.nama)}</div>
-                                    <div class="item-meta">${escapeHtml(t('low_stock_min'))}: ${formatQty(p.stok_minimum)} ${escapeHtml(p.satuan_kode || '')}</div>
+                    : `<div class="cart-list">
+                        ${lowStockProducts.slice(0, 8).map((p) => {
+                            const stok = Number(p.stok || 0);
+                            const badgeHtml = stok <= 0
+                                ? `<span class="badge badge-danger">${escapeHtml(t('stock_empty'))}</span>`
+                                : `<span class="badge badge-warn">${escapeHtml(t('low_stock_left'))} ${formatQty(stok)} ${escapeHtml(p.satuan_kode || '')}</span>`;
+                            return `
+                                <div class="list-row">
+                                    <div class="item-info">
+                                        <div class="item-title">${escapeHtml(p.nama)}</div>
+                                        <div class="item-meta">${escapeHtml(t('low_stock_min'))}: ${formatQty(p.stok_minimum)} ${escapeHtml(p.satuan_kode || '')}</div>
+                                    </div>
+                                    <div class="item-right">
+                                        ${badgeHtml}
+                                        <button type="button" class="btn btn-sm btn-primary" data-add-stock="${escapeHtml(p.id)}" aria-label="${escapeHtml(t('modal_add_stock'))}">${svg('plus', 13)}<span>${escapeHtml(t('btn_add_stock'))}</span></button>
+                                    </div>
                                 </div>
-                                <span class="badge badge-danger">${escapeHtml(t('low_stock_left'))} ${formatQty(p.stok)} ${escapeHtml(p.satuan_kode || '')}</span>
-                            </div>
-                        `).join('')}
+                            `;
+                        }).join('')}
                     </div>`
                 }
             </div>
@@ -453,7 +508,9 @@
     // =========================================================================
     // View 2: Kasir
     // =========================================================================
-    function renderKasirView(container) {
+    function renderKasirCatalogRegion() {
+        const region = document.getElementById('kasir-catalog-region');
+        if (!region) return;
         const q = state.kasirSearch.trim().toLowerCase();
         const filteredProducts = state.products.filter((p) => {
             if (Number(p.aktif) === 0) return false;
@@ -462,6 +519,41 @@
             return true;
         });
 
+        if (filteredProducts.length === 0) {
+            region.innerHTML = `<div class="neu-card empty-state">${escapeHtml(t('empty_product_kasir'))}</div>`;
+            return;
+        }
+
+        region.innerHTML = `<div class="product-grid">
+            ${filteredProducts.map((p) => {
+                const stok = Number(p.stok || 0);
+                const stokMin = Number(p.stok_minimum || 0);
+                const isOut = stok <= 0;
+                const inCartCount = state.cart.filter((c) => c.produkId === p.id).length;
+                const cartQtySum = state.cart
+                    .filter((c) => c.produkId === p.id)
+                    .reduce((s, c) => s + Number(c.qtyBeli || 0), 0);
+                const stockLabel = isOut
+                    ? `<span class="badge badge-danger">${escapeHtml(t('stock_empty'))}</span>`
+                    : (stok <= stokMin
+                        ? `<span class="badge badge-warn">${escapeHtml(t('stock_label'))}: ${formatQty(stok)} ${escapeHtml(p.satuan_kode || '')}</span>`
+                        : `${escapeHtml(t('stock_label'))}: ${formatQty(stok)} ${escapeHtml(p.satuan_kode || '')}`);
+
+                return `
+                    <button type="button" class="product-tile ${inCartCount > 0 ? 'in-cart' : ''} ${isOut ? 'is-out' : ''}" data-add-cart="${escapeHtml(p.id)}">
+                        ${inCartCount > 0 ? `<span class="product-tile-qty-badge">${formatQty(cartQtySum)}x</span>` : ''}
+                        <div class="product-tile-name" style="padding-right:${inCartCount > 0 ? '26px' : '0'};">${escapeHtml(p.nama)}</div>
+                        <div>
+                            <div class="product-tile-price">${formatRp(p.harga_jual)} / ${escapeHtml(p.satuan_kode || p.satuan_nama || '')}</div>
+                            <div class="product-tile-stock" style="margin-top:3px;">${stockLabel}</div>
+                        </div>
+                    </button>
+                `;
+            }).join('')}
+        </div>`;
+    }
+
+    function renderKasirView(container) {
         let subtotalAll = 0;
         const computedCart = state.cart.map((item, idx) => {
             const produk = state.products.find((p) => p.id === item.produkId);
@@ -482,9 +574,17 @@
             : totalAkhir;
         const kembalian = state.metodeBayar === 'tunai' ? Math.max(0, bayarNum - totalAkhir) : 0;
 
+        const showFloatingBar = state.kasirMobileTab === 'catalog' && state.cart.length > 0;
+        container.classList.toggle('has-cart-bar', showFloatingBar);
+
         container.innerHTML = `
+            <div class="seg-tabs kasir-mobile-tabs" role="tablist">
+                <button type="button" class="seg-tab ${state.kasirMobileTab === 'catalog' ? 'active' : ''}" data-ktab="catalog">${escapeHtml(t('kasir_tab_catalog'))}</button>
+                <button type="button" class="seg-tab ${state.kasirMobileTab === 'cart' ? 'active' : ''}" data-ktab="cart">${escapeHtml(t('kasir_tab_cart'))}${state.cart.length ? ` (${state.cart.length})` : ''}</button>
+            </div>
+
             <div class="kasir-layout">
-                <div>
+                <div class="${state.kasirMobileTab !== 'catalog' ? 'kasir-col-hidden' : ''}">
                     <div class="search-box">
                         ${svg('search', 15)}
                         <input type="search" id="kasir-search-input" class="neu-input" placeholder="${escapeHtml(t('search_product_kasir'))}" value="${escapeHtml(state.kasirSearch)}">
@@ -497,23 +597,10 @@
                         `).join('')}
                     </div>
 
-                    ${filteredProducts.length === 0
-                        ? `<div class="neu-card empty-state">${escapeHtml(t('empty_product_kasir'))}</div>`
-                        : `<div class="product-grid">
-                            ${filteredProducts.map((p) => `
-                                <button type="button" class="product-tile" data-add-cart="${escapeHtml(p.id)}">
-                                    <div class="product-tile-name">${escapeHtml(p.nama)}</div>
-                                    <div>
-                                        <div class="product-tile-price">${formatRp(p.harga_jual)} / ${escapeHtml(p.satuan_kode || p.satuan_nama || '')}</div>
-                                        <div class="product-tile-stock">${escapeHtml(t('stock_label'))}: ${formatQty(p.stok)} ${escapeHtml(p.satuan_kode || '')}</div>
-                                    </div>
-                                </button>
-                            `).join('')}
-                        </div>`
-                    }
+                    <div id="kasir-catalog-region"></div>
                 </div>
 
-                <div class="neu-card">
+                <div class="neu-card ${state.kasirMobileTab !== 'cart' ? 'kasir-col-hidden' : ''}">
                     <div class="section-header">
                         <h2 class="section-title">${escapeHtml(t('cart_title'))}</h2>
                         ${state.cart.length > 0 ? `<button type="button" class="btn btn-sm btn-danger" data-action="clear-cart">${escapeHtml(t('cart_clear'))}</button>` : ''}
@@ -585,10 +672,10 @@
                                 </div>
                             ` : ''}
 
-                            <div class="sum-row"><span>${escapeHtml(t('subtotal_label'))}</span><span>${formatRp(subtotalAll)}</span></div>
-                            ${diskon > 0 ? `<div class="sum-row"><span>Diskon</span><span>-${formatRp(diskon)}</span></div>` : ''}
-                            <div class="sum-row total"><span>${escapeHtml(t('total_pay'))}</span><span>${formatRp(totalAkhir)}</span></div>
-                            ${state.metodeBayar === 'tunai' ? `<div class="sum-row"><span>${escapeHtml(t('change_label'))}</span><strong style="color:var(--success);">${formatRp(kembalian)}</strong></div>` : ''}
+                            <div class="sum-row"><span>${escapeHtml(t('subtotal_label'))}</span><span id="kasir-subtotal-val">${formatRp(subtotalAll)}</span></div>
+                            <div class="sum-row" id="kasir-diskon-row" style="display:${diskon > 0 ? 'flex' : 'none'};"><span>Diskon</span><span id="kasir-diskon-val">-${formatRp(diskon)}</span></div>
+                            <div class="sum-row total"><span>${escapeHtml(t('total_pay'))}</span><span id="kasir-total-val">${formatRp(totalAkhir)}</span></div>
+                            ${state.metodeBayar === 'tunai' ? `<div class="sum-row"><span>${escapeHtml(t('change_label'))}</span><strong id="kasir-kembalian-val" style="color:var(--success);">${formatRp(kembalian)}</strong></div>` : ''}
 
                             <button type="button" id="btn-checkout" class="btn btn-primary btn-block" data-action="checkout" style="margin-top:6px;">
                                 ${svg('check', 16)}
@@ -598,7 +685,47 @@
                     }
                 </div>
             </div>
+
+            ${showFloatingBar ? `
+                <button type="button" class="floating-cart-bar" data-ktab="cart">
+                    <span style="display:flex; align-items:center; gap:8px; font-weight:700; font-size:13px;">
+                        ${svg('cart', 16)}
+                        <span>${state.cart.length} item · ${formatRp(totalAkhir)}</span>
+                    </span>
+                    <span style="font-weight:700; font-size:12px;">${escapeHtml(t('kasir_pay_now'))}</span>
+                </button>
+            ` : ''}
         `;
+
+        renderKasirCatalogRegion();
+    }
+
+    function updateKasirTotalsDisplay() {
+        let subtotalAll = 0;
+        for (const item of state.cart) {
+            const produk = state.products.find((p) => p.id === item.produkId);
+            const satuanDasar = state.units.find((u) => u.id === produk?.satuan_dasar_id);
+            const satuanBeli = state.units.find((u) => u.id === item.satuanBeliId) || satuanDasar;
+            if (!produk) continue;
+            subtotalAll += hitungKonversi(produk, satuanDasar, satuanBeli, item.qtyBeli).subtotal;
+        }
+        const diskon = Math.max(0, Number(state.diskon) || 0);
+        const totalAkhir = Math.max(0, Math.round(subtotalAll - diskon));
+        const bayarNum = state.metodeBayar === 'tunai'
+            ? (state.jumlahBayar === '' ? 0 : Number(state.jumlahBayar))
+            : totalAkhir;
+        const kembalian = state.metodeBayar === 'tunai' ? Math.max(0, bayarNum - totalAkhir) : 0;
+
+        const subEl = document.getElementById('kasir-subtotal-val');
+        const diskRow = document.getElementById('kasir-diskon-row');
+        const diskEl = document.getElementById('kasir-diskon-val');
+        const totEl = document.getElementById('kasir-total-val');
+        const kmbEl = document.getElementById('kasir-kembalian-val');
+        if (subEl) subEl.textContent = formatRp(subtotalAll);
+        if (diskRow) diskRow.style.display = diskon > 0 ? 'flex' : 'none';
+        if (diskEl) diskEl.textContent = `-${formatRp(diskon)}`;
+        if (totEl) totEl.textContent = formatRp(totalAkhir);
+        if (kmbEl) kmbEl.textContent = formatRp(kembalian);
     }
 
     async function handleCheckout(btn) {
@@ -701,6 +828,7 @@
             state.cart = [];
             state.diskon = 0;
             state.jumlahBayar = '';
+            state.kasirMobileTab = 'catalog';
             await loadLocalData();
             renderApp();
             openReceiptModal(txRecord);
@@ -718,6 +846,35 @@
         return `1 ${u.kode || u.nama} = ${factor.toLocaleString('id-ID')} ${baseUnit}`;
     }
 
+    function renderProdukRowHtml(p) {
+        const stok = Number(p.stok || 0);
+        const stokMin = Number(p.stok_minimum || 0);
+        const stokBadge = stok <= 0
+            ? `<span class="badge badge-danger">${escapeHtml(t('stock_empty'))}</span>`
+            : (stok <= stokMin
+                ? `<span class="badge badge-warn">${escapeHtml(t('stock_label'))}: ${formatQty(stok)} ${escapeHtml(p.satuan_kode || '')}</span>`
+                : `<span class="badge">${escapeHtml(t('stock_label'))}: ${formatQty(stok)} ${escapeHtml(p.satuan_kode || '')}</span>`);
+        return `
+            <div class="list-row prod-row">
+                <div class="prod-row-head">
+                    <span class="prod-row-title">${escapeHtml(p.nama)}</span>
+                    ${stokBadge}
+                </div>
+                <div class="prod-row-foot">
+                    <div class="item-info">
+                        <div class="item-price">${formatRp(p.harga_jual)} / ${escapeHtml(p.satuan_kode || p.satuan_nama || '')}</div>
+                        <div class="item-meta">${escapeHtml(p.kategori_nama || t('no_category'))}${p.kode ? ` · ${escapeHtml(p.kode)}` : ''}</div>
+                    </div>
+                    <div class="item-right">
+                        <button type="button" class="btn btn-sm ${stok <= stokMin ? 'btn-primary' : ''}" data-add-stock="${escapeHtml(p.id)}" aria-label="${escapeHtml(t('modal_add_stock'))}">${svg('plus', 13)}<span>${escapeHtml(t('btn_add_stock'))}</span></button>
+                        <button type="button" class="btn btn-sm" data-edit-produk="${escapeHtml(p.id)}" aria-label="Edit">${svg('edit', 14)}</button>
+                        <button type="button" class="btn btn-sm btn-danger" data-del-entity="product" data-del-id="${escapeHtml(p.id)}" data-del-name="${escapeHtml(p.nama)}" aria-label="Delete">${svg('trash', 14)}</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
     function renderProdukListRegion() {
         const region = document.getElementById('produk-list-region');
         if (!region) return;
@@ -730,38 +887,42 @@
                 return true;
             });
 
-            region.innerHTML = filtered.length === 0
-                ? `<div class="neu-card empty-state">${escapeHtml(t('empty_produk'))}</div>`
-                : `<div class="neu-card list-card">
-                    ${filtered.map((p) => {
-                        const stok = Number(p.stok || 0);
-                        const stokMin = Number(p.stok_minimum || 0);
-                        const stokBadge = stok <= 0
-                            ? `<span class="badge badge-danger">${escapeHtml(t('stock_empty'))}</span>`
-                            : (stok <= stokMin
-                                ? `<span class="badge badge-warn">${escapeHtml(t('stock_label'))}: ${formatQty(stok)} ${escapeHtml(p.satuan_kode || '')}</span>`
-                                : `<span>${escapeHtml(t('stock_label'))}: ${formatQty(stok)} ${escapeHtml(p.satuan_kode || '')}</span>`);
-                        return `
-                            <div class="list-row item-card">
-                                <div class="item-info">
-                                    <div style="display:flex; align-items:center; gap:6px;">
-                                        <span class="item-title">${escapeHtml(p.nama)}</span>
-                                        ${p.kode ? `<span class="badge">${escapeHtml(p.kode)}</span>` : ''}
-                                    </div>
-                                    <div class="item-meta" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:3px;">
-                                        <span class="item-price">${formatRp(p.harga_jual)} / ${escapeHtml(p.satuan_kode || p.satuan_nama || '')}</span>
-                                        <span>· ${escapeHtml(p.kategori_nama || t('no_category'))} ·</span>
-                                        ${stokBadge}
-                                    </div>
-                                </div>
-                                <div class="item-right">
-                                    <button type="button" class="btn btn-sm" data-edit-produk="${escapeHtml(p.id)}" aria-label="Edit">${svg('edit', 14)}</button>
-                                    <button type="button" class="btn btn-sm btn-danger" data-del-entity="product" data-del-id="${escapeHtml(p.id)}" data-del-name="${escapeHtml(p.nama)}" aria-label="Delete">${svg('trash', 14)}</button>
-                                </div>
+            if (filtered.length === 0) {
+                region.innerHTML = `<div class="neu-card empty-state">${escapeHtml(t('empty_produk'))}</div>`;
+                return;
+            }
+
+            const restockList = filtered
+                .filter((p) => Number(p.stok || 0) <= Number(p.stok_minimum || 0))
+                .sort((a, b) => Number(a.stok || 0) - Number(b.stok || 0));
+            const safeList = filtered.filter((p) => Number(p.stok || 0) > Number(p.stok_minimum || 0));
+
+            region.innerHTML = `
+                ${restockList.length > 0 ? `
+                    <div style="margin-bottom:12px;">
+                        <div class="section-header" style="margin-bottom:6px;">
+                            <span class="form-label" style="color:var(--warning); margin:0;">${escapeHtml(t('prod_sec_restock'))}</span>
+                            <span class="badge badge-warn">${restockList.length}</span>
+                        </div>
+                        <div class="neu-card list-card">
+                            ${restockList.map(renderProdukRowHtml).join('')}
+                        </div>
+                    </div>
+                ` : ''}
+                ${safeList.length > 0 ? `
+                    <div>
+                        ${restockList.length > 0 ? `
+                            <div class="section-header" style="margin-bottom:6px;">
+                                <span class="form-label" style="margin:0;">${escapeHtml(t('prod_sec_safe'))}</span>
+                                <span class="badge">${safeList.length}</span>
                             </div>
-                        `;
-                    }).join('')}
-                </div>`;
+                        ` : ''}
+                        <div class="neu-card list-card">
+                            ${safeList.map(renderProdukRowHtml).join('')}
+                        </div>
+                    </div>
+                ` : ''}
+            `;
         } else if (state.produkTab === 'kategori') {
             const filtered = state.categories.filter((c) => {
                 if (!q) return true;
@@ -1330,6 +1491,47 @@
         document.getElementById('prd-nama')?.focus();
     }
 
+    function updateAddStockPreview(stokLama, satuanKode) {
+        const prevEl = document.getElementById('add-stock-preview');
+        if (!prevEl) return;
+        const tambah = Math.max(0, Number(document.getElementById('add-stock-qty')?.value || 0));
+        const total = Math.round((stokLama + tambah) * 10000) / 10000;
+        prevEl.textContent = `${t('stock_after_preview')}: ${formatQty(stokLama)} + ${formatQty(tambah)} = ${formatQty(total)} ${satuanKode}`;
+    }
+
+    function openAddStockModal(produk) {
+        if (!produk) return;
+        const stokLama = Number(produk.stok || 0);
+        const satuanKode = produk.satuan_kode || produk.satuan_nama || '';
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('modal_add_stock'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+            <form id="form-add-stock" data-stok-lama="${stokLama}" data-satuan-kode="${escapeHtml(satuanKode)}" novalidate>
+                <input type="hidden" name="id" value="${escapeHtml(produk.id)}">
+                <div class="neu-card-in" style="margin-bottom:10px; padding:9px 10px;">
+                    <div class="item-title">${escapeHtml(produk.nama)}</div>
+                    <div class="item-meta">${escapeHtml(t('stock_current'))}: <strong>${formatQty(stokLama)} ${escapeHtml(satuanKode)}</strong></div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="add-stock-qty">${escapeHtml(t('stock_add_label'))} (${escapeHtml(satuanKode)})</label>
+                    <input type="number" step="any" inputmode="decimal" id="add-stock-qty" name="qty_tambah" class="neu-input" placeholder="5">
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+                        <button type="button" class="btn btn-sm" data-quick-stock="1">+1</button>
+                        <button type="button" class="btn btn-sm" data-quick-stock="5">+5</button>
+                        <button type="button" class="btn btn-sm" data-quick-stock="10">+10</button>
+                        <button type="button" class="btn btn-sm" data-quick-stock="25">+25</button>
+                    </div>
+                </div>
+                <div id="add-stock-preview" class="neu-card-in item-meta" style="margin-bottom:12px; padding:8px 10px; font-weight:600; color:var(--accent);"></div>
+                <button type="submit" class="btn btn-primary btn-block">${escapeHtml(t('stock_add_btn'))}</button>
+            </form>
+        `);
+        updateAddStockPreview(stokLama, satuanKode);
+        document.getElementById('add-stock-qty')?.focus();
+    }
+
     function openDeleteConfirmModal(entity, id, name) {
         openModal(`
             <div class="section-header">
@@ -1377,10 +1579,11 @@
                 <div class="sum-row"><span>${escapeHtml(t('receipt_pay'))}</span><span>${formatRp(tx.jumlah_bayar)}</span></div>
                 <div class="sum-row"><span>${escapeHtml(t('change_label'))}</span><span>${formatRp(tx.kembalian)}</span></div>
             </div>
-            <div class="form-row">
+            <div class="form-row" style="margin-bottom:8px;">
                 <button type="button" class="btn btn-primary" data-print-paper="58mm">${svg('printer', 15)}<span>${escapeHtml(t('receipt_print_58'))}</span></button>
                 <button type="button" class="btn" data-print-paper="80mm">${svg('printer', 15)}<span>${escapeHtml(t('receipt_print_80'))}</span></button>
             </div>
+            <button type="button" class="btn btn-block" data-close-modal="1">${svg('check', 15)}<span>${escapeHtml(t('receipt_done'))}</span></button>
         `);
     }
 
@@ -1533,7 +1736,7 @@
             const navBtn = e.target.closest('[data-nav]');
             if (navBtn) {
                 state.view = navBtn.getAttribute('data-nav');
-                renderApp();
+                renderApp(true);
                 return;
             }
 
@@ -1575,6 +1778,16 @@
             const catFilterBtn = e.target.closest('[data-cat-filter]');
             if (catFilterBtn) {
                 state.kasirCatFilter = catFilterBtn.getAttribute('data-cat-filter');
+                document.querySelectorAll('[data-cat-filter]').forEach((b) => {
+                    b.classList.toggle('active', b.getAttribute('data-cat-filter') === state.kasirCatFilter);
+                });
+                renderKasirCatalogRegion();
+                return;
+            }
+
+            const ktabBtn = e.target.closest('[data-ktab]');
+            if (ktabBtn) {
+                state.kasirMobileTab = ktabBtn.getAttribute('data-ktab');
                 renderApp();
                 return;
             }
@@ -1626,8 +1839,20 @@
                 const idx = Number(stepBtn.getAttribute('data-step-idx'));
                 const delta = Number(stepBtn.getAttribute('data-step-delta'));
                 if (state.cart[idx]) {
-                    const nextVal = Math.max(0.1, Math.round((Number(state.cart[idx].qtyBeli) + delta) * 100) / 100);
-                    state.cart[idx].qtyBeli = nextVal;
+                    const item = state.cart[idx];
+                    const produk = state.products.find((p) => p.id === item.produkId);
+                    const satuanDasar = state.units.find((u) => u.id === produk?.satuan_dasar_id);
+                    const satuanBeli = state.units.find((u) => u.id === item.satuanBeliId) || satuanDasar;
+                    const desired = Math.max(0.1, Math.round((Number(item.qtyBeli) + delta) * 100) / 100);
+                    const res = clampQtyToStock(produk, satuanDasar, satuanBeli, desired);
+                    item.qtyBeli = res.qty;
+                    if (res.clamped) {
+                        showToast(t('stock_clamped', {
+                            name: produk.nama,
+                            avail: `${formatQty(produk.stok)} ${satuanDasar?.kode || ''}`,
+                            qty: `${formatQty(res.qty)} ${satuanBeli?.kode || ''}`
+                        }), 'info');
+                    }
                     renderApp();
                 }
                 return;
@@ -1638,7 +1863,20 @@
                 const idx = Number(pickUnitBtn.getAttribute('data-pick-unit'));
                 const unitId = pickUnitBtn.getAttribute('data-unit-id');
                 if (state.cart[idx] && unitId) {
-                    state.cart[idx].satuanBeliId = unitId;
+                    const item = state.cart[idx];
+                    item.satuanBeliId = unitId;
+                    const produk = state.products.find((p) => p.id === item.produkId);
+                    const satuanDasar = state.units.find((u) => u.id === produk?.satuan_dasar_id);
+                    const satuanBeli = state.units.find((u) => u.id === unitId) || satuanDasar;
+                    const res = clampQtyToStock(produk, satuanDasar, satuanBeli, item.qtyBeli);
+                    if (res.clamped) {
+                        item.qtyBeli = res.qty;
+                        showToast(t('stock_clamped', {
+                            name: produk.nama,
+                            avail: `${formatQty(produk.stok)} ${satuanDasar?.kode || ''}`,
+                            qty: `${formatQty(res.qty)} ${satuanBeli?.kode || ''}`
+                        }), 'info');
+                    }
                     renderApp();
                 }
                 return;
@@ -1678,11 +1916,33 @@
                 const produkId = addCartBtn.getAttribute('data-add-cart');
                 const produk = state.products.find((p) => p.id === produkId);
                 if (!produk) return;
+                if (Number(produk.stok || 0) <= 0) {
+                    showToast(t('err_out_of_stock', { name: produk.nama }), 'error');
+                    return;
+                }
+                const satuanDasar = state.units.find((u) => u.id === produk.satuan_dasar_id);
                 const existing = state.cart.find((c) => c.produkId === produkId && c.satuanBeliId === produk.satuan_dasar_id);
                 if (existing) {
-                    existing.qtyBeli = Number(existing.qtyBeli) + 1;
+                    const desired = Number(existing.qtyBeli) + 1;
+                    const res = clampQtyToStock(produk, satuanDasar, satuanDasar, desired);
+                    existing.qtyBeli = res.qty;
+                    if (res.clamped) {
+                        showToast(t('stock_clamped', {
+                            name: produk.nama,
+                            avail: `${formatQty(produk.stok)} ${satuanDasar?.kode || ''}`,
+                            qty: `${formatQty(res.qty)} ${satuanDasar?.kode || ''}`
+                        }), 'info');
+                    }
                 } else {
-                    state.cart.push({ produkId, satuanBeliId: produk.satuan_dasar_id, qtyBeli: 1 });
+                    const res = clampQtyToStock(produk, satuanDasar, satuanDasar, 1);
+                    state.cart.push({ produkId, satuanBeliId: produk.satuan_dasar_id, qtyBeli: res.qty });
+                    if (res.clamped) {
+                        showToast(t('stock_clamped', {
+                            name: produk.nama,
+                            avail: `${formatQty(produk.stok)} ${satuanDasar?.kode || ''}`,
+                            qty: `${formatQty(res.qty)} ${satuanDasar?.kode || ''}`
+                        }), 'info');
+                    }
                 }
                 renderApp();
                 return;
@@ -1699,7 +1959,9 @@
             const quickPayBtn = e.target.closest('[data-quick-pay]');
             if (quickPayBtn) {
                 state.jumlahBayar = quickPayBtn.getAttribute('data-quick-pay');
-                renderApp();
+                const bayarInput = document.getElementById('kasir-bayar');
+                if (bayarInput) bayarInput.value = state.jumlahBayar;
+                updateKasirTotalsDisplay();
                 return;
             }
 
@@ -1721,6 +1983,24 @@
             const editSat = e.target.closest('[data-edit-satuan]');
             if (editSat) {
                 openSatuanModal(state.units.find((u) => u.id === editSat.getAttribute('data-edit-satuan')));
+                return;
+            }
+
+            const addStockBtn = e.target.closest('[data-add-stock]');
+            if (addStockBtn) {
+                openAddStockModal(state.products.find((p) => p.id === addStockBtn.getAttribute('data-add-stock')));
+                return;
+            }
+
+            const quickStockBtn = e.target.closest('[data-quick-stock]');
+            if (quickStockBtn) {
+                const inp = document.getElementById('add-stock-qty');
+                const form = document.getElementById('form-add-stock');
+                if (inp && form) {
+                    const cur = Number(inp.value || 0);
+                    inp.value = String(cur + Number(quickStockBtn.getAttribute('data-quick-stock')));
+                    updateAddStockPreview(Number(form.getAttribute('data-stok-lama') || 0), form.getAttribute('data-satuan-kode') || '');
+                }
                 return;
             }
 
@@ -1787,25 +2067,26 @@
         document.addEventListener('input', (e) => {
             if (e.target.id === 'kasir-search-input') {
                 state.kasirSearch = e.target.value;
-                renderKasirView(document.getElementById('app-main'));
-                const el = document.getElementById('kasir-search-input');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+                renderKasirCatalogRegion();
             } else if (e.target.id === 'produk-search-input') {
                 state.produkSearch = e.target.value;
                 renderProdukListRegion();
             } else if (e.target.id === 'sat-kode' || e.target.id === 'sat-faktor') {
                 updateSatuanPreview();
+            } else if (e.target.id === 'add-stock-qty') {
+                const form = document.getElementById('form-add-stock');
+                if (form) {
+                    updateAddStockPreview(Number(form.getAttribute('data-stok-lama') || 0), form.getAttribute('data-satuan-kode') || '');
+                }
             } else if (e.target.id === 'riwayat-search-input') {
                 state.riwayatSearch = e.target.value;
                 renderRiwayatListRegion();
             } else if (e.target.id === 'kasir-diskon') {
                 state.diskon = Number(e.target.value) || 0;
-                renderApp();
+                updateKasirTotalsDisplay();
             } else if (e.target.id === 'kasir-bayar') {
                 state.jumlahBayar = e.target.value;
-                renderApp();
-                const el = document.getElementById('kasir-bayar');
-                if (el) el.focus();
+                updateKasirTotalsDisplay();
             }
         });
 
@@ -1826,13 +2107,39 @@
             } else if (e.target.hasAttribute('data-cart-qty')) {
                 const idx = Number(e.target.getAttribute('data-cart-qty'));
                 if (state.cart[idx]) {
-                    state.cart[idx].qtyBeli = Math.max(0.01, Number(e.target.value) || 1);
+                    const item = state.cart[idx];
+                    const produk = state.products.find((p) => p.id === item.produkId);
+                    const satuanDasar = state.units.find((u) => u.id === produk?.satuan_dasar_id);
+                    const satuanBeli = state.units.find((u) => u.id === item.satuanBeliId) || satuanDasar;
+                    const desired = Math.max(0.01, Number(e.target.value) || 0.01);
+                    const res = clampQtyToStock(produk, satuanDasar, satuanBeli, desired);
+                    item.qtyBeli = res.qty;
+                    if (res.clamped) {
+                        showToast(t('stock_clamped', {
+                            name: produk.nama,
+                            avail: `${formatQty(produk.stok)} ${satuanDasar?.kode || ''}`,
+                            qty: `${formatQty(res.qty)} ${satuanBeli?.kode || ''}`
+                        }), 'info');
+                    }
                     renderApp();
                 }
             } else if (e.target.hasAttribute('data-cart-unit')) {
                 const idx = Number(e.target.getAttribute('data-cart-unit'));
                 if (state.cart[idx]) {
-                    state.cart[idx].satuanBeliId = e.target.value;
+                    const item = state.cart[idx];
+                    item.satuanBeliId = e.target.value;
+                    const produk = state.products.find((p) => p.id === item.produkId);
+                    const satuanDasar = state.units.find((u) => u.id === produk?.satuan_dasar_id);
+                    const satuanBeli = state.units.find((u) => u.id === item.satuanBeliId) || satuanDasar;
+                    const res = clampQtyToStock(produk, satuanDasar, satuanBeli, item.qtyBeli);
+                    if (res.clamped) {
+                        item.qtyBeli = res.qty;
+                        showToast(t('stock_clamped', {
+                            name: produk.nama,
+                            avail: `${formatQty(produk.stok)} ${satuanDasar?.kode || ''}`,
+                            qty: `${formatQty(res.qty)} ${satuanBeli?.kode || ''}`
+                        }), 'info');
+                    }
                     renderApp();
                 }
             }
@@ -1847,7 +2154,7 @@
         document.addEventListener('submit', async (e) => {
             const form = e.target;
             const formId = form && form.getAttribute ? form.getAttribute('id') : '';
-            if (!['form-kategori', 'form-satuan', 'form-produk', 'form-settings'].includes(formId)) return;
+            if (!['form-kategori', 'form-satuan', 'form-produk', 'form-add-stock', 'form-settings'].includes(formId)) return;
             e.preventDefault();
             clearFormErrors(form);
 
@@ -1961,6 +2268,37 @@
                         showToast(t('saved_offline'), 'info');
                     } else {
                         showToast(t('prod_saved'), 'success');
+                    }
+                    await loadLocalData();
+                    closeModal();
+                    renderApp();
+                });
+            } else if (formId === 'form-add-stock') {
+                const qtyTambah = Number(raw.qty_tambah || 0);
+                if (!raw.qty_tambah || qtyTambah <= 0) {
+                    showFormErrors(form, { qty_tambah: [t('err_stock_add')] });
+                    return;
+                }
+                const payload = { id: raw.id, qty_tambah: qtyTambah };
+                await withButtonLoading(submitBtn, async () => {
+                    const res = await apiRequest('add_stock', 'POST', payload);
+                    if (!res.ok && !res.offline) {
+                        if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    const existing = await db.products.get(raw.id);
+                    if (existing) {
+                        existing.stok = res.data && res.data.stok !== undefined
+                            ? Number(res.data.stok)
+                            : Math.round((Number(existing.stok || 0) + qtyTambah) * 10000) / 10000;
+                        await db.products.put(existing);
+                    }
+                    if (res.offline) {
+                        await Sync.enqueue('product', 'add_stock', payload);
+                        showToast(t('saved_offline'), 'info');
+                    } else {
+                        showToast(t('stock_added_ok'), 'success');
                     }
                     await loadLocalData();
                     closeModal();

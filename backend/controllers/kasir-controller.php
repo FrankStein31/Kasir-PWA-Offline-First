@@ -80,6 +80,29 @@ function handleApiRequest(PDO $pdo, string $action, string $method, array $input
             serviceDeleteProduk($pdo, $id);
             jsonResponse(200, true, 'Produk berhasil dihapus.');
 
+        case 'add_stock':
+            if ($method !== 'POST') {
+                jsonResponse(405, false, 'Metode tidak diizinkan.');
+            }
+            $id = trim((string) ($input['id'] ?? ''));
+            $qty = $input['qty_tambah'] ?? null;
+            $errors = [];
+            if ($id === '') {
+                $errors['id'] = ['ID produk wajib diisi.'];
+            }
+            if ($qty === null || $qty === '' || !is_numeric($qty) || (float) $qty <= 0) {
+                $errors['qty_tambah'] = ['Jumlah tambah stok harus lebih dari 0.'];
+            }
+            if (!empty($errors)) {
+                jsonResponse(422, false, 'Validasi gagal.', null, $errors);
+            }
+            try {
+                $updated = serviceAddProdukStok($pdo, $id, (float) $qty);
+                jsonResponse(200, true, 'Stok berhasil ditambahkan.', $updated);
+            } catch (RuntimeException $re) {
+                jsonResponse(404, false, $re->getMessage());
+            }
+
         case 'create_transaction':
             if ($method !== 'POST') {
                 jsonResponse(405, false, 'Metode tidak diizinkan.');

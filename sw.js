@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kasir-heidy-v109';
+const CACHE_NAME = 'kasir-heidy-v118';
 
 const APP_SHELL_ASSETS = [
   './',

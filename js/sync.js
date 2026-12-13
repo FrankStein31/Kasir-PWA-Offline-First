@@ -25,7 +25,7 @@
         for (const item of items) {
             const res = await request(item.action, 'POST', item.payload);
             if (res.offline || res.status === 0 || res.status >= 500) {
-                return { stoppedOffline: true, synced };
+                return { stoppedOffline: true, isHtmlSessionExpired: Boolean(res.isHtmlSessionExpired), synced };
             }
             if (res.ok || res.status === 422 || res.status === 404) {
                 await db.syncQueue.delete(item.queueId);
@@ -39,7 +39,12 @@
     async function pullBootstrap() {
         const res = await request('bootstrap', 'GET');
         if (!res.ok || !res.data) {
-            return { ok: false, offline: res.offline, serverDown: Boolean(res.serverDown) };
+            return {
+                ok: false,
+                offline: res.offline,
+                serverDown: Boolean(res.serverDown),
+                isHtmlSessionExpired: Boolean(res.isHtmlSessionExpired)
+            };
         }
 
         const pending = await getPendingCount();
@@ -73,13 +78,20 @@
     async function syncAll() {
         const flushRes = await flushQueue();
         if (flushRes.stoppedOffline) {
-            return { ok: false, offline: true, serverDown: true, synced: flushRes.synced };
+            return {
+                ok: false,
+                offline: true,
+                serverDown: true,
+                isHtmlSessionExpired: Boolean(flushRes.isHtmlSessionExpired),
+                synced: flushRes.synced
+            };
         }
         const pullRes = await pullBootstrap();
         return {
             ok: pullRes.ok,
             offline: Boolean(pullRes.offline),
             serverDown: Boolean(pullRes.serverDown),
+            isHtmlSessionExpired: Boolean(pullRes.isHtmlSessionExpired),
             synced: flushRes.synced,
             appVersion: pullRes.appVersion || null
         };

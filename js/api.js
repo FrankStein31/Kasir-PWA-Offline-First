@@ -20,8 +20,10 @@
                     return { isServerDown: false, json: JSON.parse(cleaned.slice(jsonStart, jsonEnd + 1)) };
                 } catch (_) {}
             }
+            const isHtmlChallenge = response.ok && /<html|<!doctype|<script/i.test(text);
             return {
                 isServerDown: true,
+                isHtmlSessionExpired: isHtmlChallenge,
                 json: { success: false, offline: true, message: 'Server memberikan respons yang tidak valid.' }
             };
         }
@@ -48,12 +50,13 @@
         try {
             const res = await fetch(url, options);
             clearTimeout(timer);
-            const { isServerDown, json } = await safeParseJson(res);
+            const { isServerDown, isHtmlSessionExpired = false, json } = await safeParseJson(res);
             return {
                 ok: !isServerDown && res.ok && json.success !== false,
                 status: res.status,
                 offline: isServerDown || Boolean(json.offline),
                 serverDown: isServerDown,
+                isHtmlSessionExpired,
                 data: json.data ?? null,
                 message: json.message || (res.ok ? 'Berhasil.' : 'Permintaan gagal.'),
                 errors: json.errors || {}

@@ -222,6 +222,15 @@
                 }
             }
 
+            if (!res.ok && res.isHtmlSessionExpired && navigator.onLine) {
+                const lastReload = Number(sessionStorage.getItem('kasir_nav_refresh_ts') || '0');
+                if (Date.now() - lastReload > 60000) {
+                    sessionStorage.setItem('kasir_nav_refresh_ts', String(Date.now()));
+                    window.location.reload();
+                    return;
+                }
+            }
+
             if (!silent) {
                 if (res.ok) {
                     showToast(t('sync_done'), 'success');

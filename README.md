@@ -1,6 +1,6 @@
 # Kasir PWA Offline-First
 
-Live demo: [https://pos-pwa.rf.gd/](https://pos-pwa.rf.gd/)
+Live demo: [https://pos-pwa.page.gd/](https://pos-pwa.page.gd/)
 
 Aplikasi kasir (*Point of Sale*) berbasis **Progressive Web App (PWA)** yang cepat, ringan, dan bekerja **100% offline** menggunakan **IndexedDB (`Dexie.js`)** dengan sinkronisasi otomatis ke **MySQL (`PHP PDO`)**. Dirancang dengan antarmuka *Phone-First Neumorphism* (Mode Terang & Gelap) serta dukungan konversi satuan & harga otomatis.
 
@@ -11,6 +11,7 @@ Aplikasi kasir (*Point of Sale*) berbasis **Progressive Web App (PWA)** yang cep
 ![Demo Kasir PWA Offline-First](docs/demo/kasir-pwa-demo.gif)
 
 - [Unduh / Putar Video Full HD 1080p (MP4)](https://github.com/FrankStein31/Kasir-PWA-Offline-First/raw/main/docs/demo/kasir-pwa-demo.mp4)
+- [Subtitle Bahasa Indonesia (SRT)](docs/demo/kasir-pwa-demo.srt)
 
 ---
 
@@ -26,17 +27,22 @@ Aplikasi kasir (*Point of Sale*) berbasis **Progressive Web App (PWA)** yang cep
 | :---: | :---: | :---: | :---: |
 | ![Produk Restok](docs/screenshots/05-produk-restock.png) | ![Master Satuan](docs/screenshots/06-master-satuan.png) | ![Riwayat Mingguan](docs/screenshots/07-riwayat-mingguan.png) | ![Detail Nota](docs/screenshots/08-detail-nota.png) |
 
+### Pengaturan Toko, Bahasa & Install Aplikasi (PWA)
+| Pengaturan Identitas & Bahasa (ID/EN) | Tentang Aplikasi & Install PWA |
+| :---: | :---: |
+| ![Pengaturan Toko](docs/screenshots/09-pengaturan-toko.png) | ![Tentang Aplikasi](docs/screenshots/10-tentang-aplikasi.png) |
+
 ---
 
 ## Fitur Utama
 
 - **Offline-First & Auto-Sync MySQL:** Seluruh data produk, kategori, satuan, transaksi, dan pengaturan tersimpan lokal di IndexedDB (`Dexie.js`). Transaksi tetap berjalan saat tidak ada sinyal dan otomatis tersinkron ke MySQL saat koneksi kembali (idempoten via `client_uuid`).
-- **Konversi Satuan & Harga Otomatis:** Produk berharga dasar `kg`, `L`, atau `lusin` dapat langsung dibeli dalam `ons`, `gram`, `ml`, atau `pcs` dengan perhitungan harga, subtotal, dan pengurangan stok otomatis.
+- **Konversi Satuan & Harga Otomatis:** Produk berharga dasar `kg`, `L`, atau `lusin` dapat langsung dibeli dalam `ons`, `gram`, `ml`, atau `pcs` dengan perhitungan harga, subtotal, pemotongan stok, serta penyesuaian qty otomatis mengikuti sisa stok yang tersedia.
 - **Manajemen Stok & Restok Cepat (`+ Stok`):** Produk yang habis (`0`) atau menipis otomatis dikelompokkan di bagian paling atas halaman Produk dan Dashboard, lengkap dengan modal **Tambah Stok** 1-ketuk.
 - **Dashboard & Perbandingan Mingguan/Bulanan:** Kartu KPI dengan persentase perbandingan (`vs kemarin` & `vs bln lalu`), grafik 7 hari terakhir, serta perbandingan omzet **Minggu Ini vs Minggu Lalu** dan **Bulan Ini vs Bulan Lalu** di halaman Riwayat.
 - **Cetak Struk Thermal 58mm & 80mm:** Dukungan cetak struk langsung dari browser dengan layout khusus kertas thermal (`css/print-receipt.css`).
-- **Kustomisasi Identitas, Logo, & Bilingual (ID / EN):** Nama toko, subjudul, logo aplikasi, catatan kaki struk, tema Terang/Gelap, dan bahasa Indonesia/English dapat diatur langsung dari menu Pengaturan.
-- **Auto-Check Update & Ketahanan Gangguan Server:** Deteksi versi server otomatis + *hard refresh* aman tanpa menghapus data IndexedDB, serta penanganan gangguan server sementara (`502`/`503`/timeout) tanpa kehilangan data lokal.
+- **Kustomisasi Identitas, Logo, Install PWA & Bilingual (ID / EN):** Nama toko, subjudul, logo aplikasi, catatan kaki struk, tema Terang/Gelap, bahasa Indonesia/English, serta tombol **Install Aplikasi** tersedia langsung dari antarmuka.
+- **Auto-Check Update & Ketahanan Gangguan Server:** Strategi navigasi *Network-First* dengan fallback cache App Shell, deteksi versi otomatis + *hard refresh* aman tanpa menghapus data IndexedDB, serta ketahanan terhadap gangguan server sementara (`502`/`503`/timeout).
 
 ---
 
@@ -74,7 +80,7 @@ Contoh: *Gula Pasir* berharga `Rp 18.000 / kg` (`faktor = 1000`), dibeli `5 ons`
    DB_USERNAME=root
    DB_PASSWORD=
    ```
-2. Jalankan migrasi SQL (`database/migrations/001_init_kasir_schema.sql`, `002_seed_master_satuan.sql`, `003_add_pengaturan_table.sql`) atau jalankan via CLI:
+2. Jalankan migrasi SQL melalui CLI:
    ```bash
    php database/migrate.php
    ```
@@ -86,7 +92,7 @@ Contoh: *Gula Pasir* berharga `Rp 18.000 / kg` (`faktor = 1000`), dibeli `5 ons`
 
 ---
 
-## Pengujian & Pengambilan Screenshot (Playwright)
+## Regenerasi Screenshot Showcase (Playwright)
 
 Untuk memperbarui seluruh screenshot showcase di `docs/screenshots/`:
 ```bash
@@ -95,4 +101,4 @@ python tests/capture-showcase.py
 
 ---
 
-Dibuat oleh **Frankie Steinlie** ([@FrankStein31](https://github.com/FrankStein31))
+Dibuat oleh **Frankie Steinlie, S.Tr.Kom** — [Steinlie.tech](https://frankie-steinlie.page.gd/) & [Steinliejoki](https://steinliejoki.page.gd/) ([@FrankStein31](https://github.com/FrankStein31))

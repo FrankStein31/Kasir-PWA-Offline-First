@@ -1,0 +1,100 @@
+1
+00:00:00,000 --> 00:00:06,960
+Bayangkan kepanikan di toko pas antrean lagi panjang-panjangnya. Eh, internet tiba-tiba putus. Waduh, pusing kan.
+
+2
+00:00:07,800 --> 00:00:12,200
+Nah, ini adalah sorotan ringkas kita mengenai aplikasi Kasir PWA Offline-First.
+
+3
+00:00:12,720 --> 00:00:16,500
+Aplikasi ini sistem kasir ringan yang bisa jalan 100% tanpa internet.
+
+4
+00:00:16,940 --> 00:00:19,720
+Beneran penyelamat buat UMKM yang sering susah sinyal.
+
+5
+00:00:20,320 --> 00:00:22,800
+Pertama, mari bedah mesin pintar di balik layarnya.
+
+6
+00:00:23,280 --> 00:00:31,020
+Pas offline, transaksi ngantre aman pakai IndexedDB Dexie.js dan otomatis sinkron ke MySQL PHP PDO saat online.
+
+7
+00:00:31,540 --> 00:00:35,060
+Berkat Service Worker Network-First, performanya instan.
+
+8
+00:00:35,620 --> 00:00:37,540
+Kerennya lagi, ada konversi cerdas.
+
+9
+00:00:38,140 --> 00:00:40,700
+Misalnya, gula pasir Rp 18.000 per kilo.
+
+10
+00:00:41,180 --> 00:00:48,000
+Kalau cuma beli 5 ons, sistem langsung hitung Rp 1.800 per ons, subtotal Rp 9.000, dan stok terpotong setengah kilo.
+
+11
+00:00:48,620 --> 00:00:51,900
+Bener-bener asisten teliti yang anti-lupa walau server down.
+
+12
+00:00:52,660 --> 00:00:54,720
+Kedua, antarmukanya juara banget.
+
+13
+00:00:55,260 --> 00:00:59,620
+Di dashboard, Anda bisa pantau KPI dan grafik mingguan pakai mode terang atau gelap.
+
+14
+00:01:00,120 --> 00:01:03,840
+Terus, pernah nggak sih bingung jual sisa minyak goreng curah setengah liter?
+
+15
+00:01:04,340 --> 00:01:05,820
+Karena sistem maksa input 1 liter.
+
+16
+00:01:06,440 --> 00:01:09,260
+Di sini, keranjangnya otomatis menyesuaikan sisa stok.
+
+17
+00:01:09,880 --> 00:01:17,140
+Barang perlu restok juga langsung naik ke atas, plus dukung cetak struk thermal, bilingual, dan gampang banget di-install langsung ke HP Anda.
+
+18
+00:01:17,820 --> 00:01:19,440
+Terakhir, manfaatnya nyata.
+
+19
+00:01:20,020 --> 00:01:22,180
+Kita nggak perlu klaim efisiensi yang muluk-muluk.
+
+20
+00:01:22,500 --> 00:01:28,240
+Sistem ini jelas sukses menghilangkan risiko pembeli kabur, cuma gara-gara masalah klasik kasir sedang offline.
+
+21
+00:01:28,860 --> 00:01:36,280
+Singkatnya, Kasir PWA Offline-First ini solusi modern, akurat, dan tangguh buat digitalisasi UMKM.
+
+22
+00:01:36,780 --> 00:01:42,620
+Yuk, langsung aja cobain demonya di pos-pwa.page.gd.
+
+23
+00:01:42,620 --> 00:01:46,400
+Kode sumber terbukanya juga ada di GitHub FrankStein31,
+
+24
+00:01:46,780 --> 00:01:50,940
+buatan developer Frankie Steinlie dari Steinlie.tech dan Steinliejoki.
+
+25
+00:01:51,580 --> 00:01:55,160
+Masa depan UMKM, kini tak lagi tersandera oleh koneksi lambat.
+

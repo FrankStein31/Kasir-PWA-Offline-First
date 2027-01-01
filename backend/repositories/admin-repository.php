@@ -44,20 +44,51 @@ function repoSaveAdminValue(PDO $pdo, string $key, string $value, string $now): 
     ]);
 }
 
-function repoGetAllFiturKontrol(PDO $pdo): array
+function repoEnsureTenantFiturKontrol(PDO $pdo, string $tenantId): void
+{
+    $now = date('Y-m-d H:i:s');
+    $stmt = $pdo->prepare(
+        'INSERT IGNORE INTO kasir_fitur_kontrol_datas
+            (id, kfk_tenant_id, kfk_kode, kfk_grup, kfk_label, kfk_aktif, kfk_created_at, kfk_updated_at)
+         VALUES
+            (:id, :tid, :kode, :grup, :label, :aktif, :now1, :now2)'
+    );
+    foreach (getDefaultFiturKontrolList() as $row) {
+        $stmt->execute([
+            ':id' => generateUlid(),
+            ':tid' => $tenantId,
+            ':kode' => $row['kode'],
+            ':grup' => $row['grup'],
+            ':label' => $row['label'],
+            ':aktif' => $row['aktif'],
+            ':now1' => $now,
+            ':now2' => $now,
+        ]);
+    }
+}
+
+function repoGetAllFiturKontrol(PDO $pdo, string $tenantId): array
 {
     try {
-        $stmt = $pdo->query(
+        repoEnsureTenantFiturKontrol($pdo, $tenantId);
+        $stmt = $pdo->prepare(
             'SELECT id, kfk_kode AS kode, kfk_grup AS grup, kfk_label AS label,
                     COALESCE(kfk_aktif, 1) AS aktif
              FROM kasir_fitur_kontrol_datas
+             WHERE kfk_tenant_id = :tenant_id
              ORDER BY id ASC'
         );
+        $stmt->execute([':tenant_id' => $tenantId]);
         $rows = $stmt->fetchAll();
         if (!empty($rows)) {
+            $orderMap = [];
+            foreach (getDefaultFiturKontrolList() as $idx => $def) {
+                $orderMap[$def['kode']] = $idx;
+            }
             foreach ($rows as &$row) {
                 $row['aktif'] = (int) $row['aktif'];
             }
+            usort($rows, fn ($a, $b) => ($orderMap[$a['kode']] ?? 99) <=> ($orderMap[$b['kode']] ?? 99));
             return $rows;
         }
     } catch (Throwable $e) {
@@ -67,23 +98,25 @@ function repoGetAllFiturKontrol(PDO $pdo): array
     return getDefaultFiturKontrolList();
 }
 
-function repoGetFiturFlagsMap(PDO $pdo): array
+function repoGetFiturFlagsMap(PDO $pdo, string $tenantId): array
 {
     $map = [];
-    foreach (repoGetAllFiturKontrol($pdo) as $row) {
+    foreach (repoGetAllFiturKontrol($pdo, $tenantId) as $row) {
         $map[$row['kode']] = ((int) $row['aktif']) === 1;
     }
     return $map;
 }
 
-function repoUpdateFiturAktif(PDO $pdo, string $kode, int $aktif, string $now): void
+function repoUpdateFiturAktif(PDO $pdo, string $tenantId, string $kode, int $aktif, string $now): void
 {
+    repoEnsureTenantFiturKontrol($pdo, $tenantId);
     $stmt = $pdo->prepare(
         'UPDATE kasir_fitur_kontrol_datas
          SET kfk_aktif = :aktif, kfk_updated_at = :updated_at
-         WHERE kfk_kode = :kode'
+         WHERE kfk_tenant_id = :tenant_id AND kfk_kode = :kode'
     );
     $stmt->execute([
+        ':tenant_id' => $tenantId,
         ':aktif' => $aktif ? 1 : 0,
         ':updated_at' => $now,
         ':kode' => $kode,

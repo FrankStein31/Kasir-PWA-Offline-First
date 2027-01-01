@@ -5,11 +5,11 @@ require_once __DIR__ . '/../repositories/produk-repository.php';
 require_once __DIR__ . '/../repositories/satuan-repository.php';
 require_once __DIR__ . '/../repositories/transaksi-repository.php';
 
-function serviceCreateTransaksi(PDO $pdo, array $input): array
+function serviceCreateTransaksi(PDO $pdo, string $tenantId, array $input): array
 {
     $clientUuid = trim((string) ($input['client_uuid'] ?? ''));
     if ($clientUuid !== '') {
-        $existing = repoFindTransaksiByClientUuid($pdo, $clientUuid);
+        $existing = repoFindTransaksiByClientUuid($pdo, $tenantId, $clientUuid);
         if ($existing !== null) {
             return $existing;
         }
@@ -30,7 +30,7 @@ function serviceCreateTransaksi(PDO $pdo, array $input): array
 
     $pdo->beginTransaction();
     try {
-        $seq = repoCountTransaksiToday($pdo, $dateOnly) + 1;
+        $seq = repoCountTransaksiToday($pdo, $tenantId, $dateOnly) + 1;
         $nomorNota = !empty($input['nomor_nota'])
             ? trim((string) $input['nomor_nota'])
             : 'KH-' . str_replace('-', '', $dateOnly) . '-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
@@ -40,8 +40,8 @@ function serviceCreateTransaksi(PDO $pdo, array $input): array
         $preparedDetails = [];
 
         foreach ($input['items'] as $item) {
-            $produk = repoFindProdukById($pdo, (string) $item['produk_id']);
-            $satuanBeli = repoFindSatuanById($pdo, (string) $item['satuan_beli_id']);
+            $produk = repoFindProdukById($pdo, $tenantId, (string) $item['produk_id']);
+            $satuanBeli = repoFindSatuanById($pdo, $tenantId, (string) $item['satuan_beli_id']);
 
             if ($produk === null || $satuanBeli === null) {
                 throw new RuntimeException('Produk atau satuan tidak ditemukan.');
@@ -88,7 +88,7 @@ function serviceCreateTransaksi(PDO $pdo, array $input): array
 
         $txId = !empty($input['id']) ? trim((string) $input['id']) : generateUlid();
 
-        repoCreateTransaksi($pdo, [
+        repoCreateTransaksi($pdo, $tenantId, [
             'id' => $txId,
             'client_uuid' => $clientUuid,
             'nomor_nota' => $nomorNota,
@@ -107,7 +107,7 @@ function serviceCreateTransaksi(PDO $pdo, array $input): array
         foreach ($preparedDetails as $detail) {
             $detail['transaksi_id'] = $txId;
             repoCreateTransaksiDetail($pdo, $detail);
-            repoDecrementProdukStok($pdo, $detail['produk_id'], $detail['qty_stok_terpakai'], $now);
+            repoDecrementProdukStok($pdo, $tenantId, $detail['produk_id'], $detail['qty_stok_terpakai'], $now);
         }
 
         $pdo->commit();

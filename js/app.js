@@ -7,28 +7,41 @@
     const APP_VERSION = (global.__KASIR_BOOTSTRAP__ && global.__KASIR_BOOTSTRAP__.appVersion) || '1.0.2';
     const { svg } = global.KasirIcons;
     const { t, setLang, getLang } = global.KasirI18n;
-    const { db, generateUlid, generateUuid, getPref, setPref } = global.KasirDB;
-    const { request: apiRequest, upload: apiUpload } = global.KasirAPI;
+    const { getDb, initTenantDb, generateUlid, generateUuid, getPref, setPref } = global.KasirDB;
+    const { request: apiRequest, upload: apiUpload, setAuthToken, clearAuthToken } = global.KasirAPI;
     const Sync = global.KasirSync;
     const { getSatuanSeGrup, hitungKonversi, clampQtyToStock } = global.KasirKonversi;
     const { printStruk } = global.KasirPrint;
 
+    const AUTH_CACHE_KEY = 'kasir_cached_auth';
+    const BOOTSTRAP = global.__KASIR_BOOTSTRAP__ || {};
+    const BOOT_AUTH = BOOTSTRAP.auth || { authenticated: false, role: null, tenant: null, adminUsername: null };
+
     const DEFAULT_SETTINGS = {
-        app_name: 'Kasir Heidy',
+        app_name: 'Kasir PWA',
         app_subtitle: 'Aplikasi Kasir Offline-First',
         app_logo_url: 'icons/icon.png',
         receipt_footer: 'Terima kasih telah berbelanja'
     };
 
     const state = {
+        authRole: BOOT_AUTH.authenticated ? BOOT_AUTH.role : null, // 'tenant' | 'admin' | null
+        currentTenant: BOOT_AUTH.tenant || null,
+        adminUsername: BOOT_AUTH.adminUsername || '311202',
+        authTab: 'login',       // 'login' | 'register'
+        adminTenants: [],
+        adminSearch: '',
+        adminRevealedIds: new Set(),
+        adminActiveTenant: null,
         view: 'view-dashboard', // 'view-dashboard' | 'view-kasir' | 'view-produk' | 'view-riwayat'
         produkTab: 'produk',    // 'produk' | 'kategori' | 'satuan'
+        settingsTab: 'store',   // 'store' | 'account'
         categories: [],
         units: [],
         products: [],
         transactions: [],
-        settings: Object.assign({}, DEFAULT_SETTINGS, (global.__KASIR_BOOTSTRAP__ && global.__KASIR_BOOTSTRAP__.settings) || {}),
-        featureFlags: Object.assign({}, (global.__KASIR_BOOTSTRAP__ && global.__KASIR_BOOTSTRAP__.featureFlags) || {}),
+        settings: Object.assign({}, DEFAULT_SETTINGS, BOOTSTRAP.settings || {}),
+        featureFlags: Object.assign({}, BOOTSTRAP.featureFlags || {}),
         adminFeatures: [],
         cart: [],               // [{ produkId, satuanBeliId, qtyBeli }]
         kasirSearch: '',
@@ -50,6 +63,39 @@
         chartInstance: null,
         riwayatChartInstance: null
     };
+
+    function cacheAuthState() {
+        try {
+            if (state.authRole === 'tenant' && state.currentTenant) {
+                localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify({
+                    role: 'tenant',
+                    tenant: state.currentTenant
+                }));
+            } else {
+                localStorage.removeItem(AUTH_CACHE_KEY);
+            }
+        } catch (_) {}
+    }
+
+    function getCachedAuthState() {
+        try {
+            const raw = localStorage.getItem(AUTH_CACHE_KEY);
+            return raw ? JSON.parse(raw) : null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function handleUnauthorized() {
+        clearAuthToken();
+        state.authRole = null;
+        state.currentTenant = null;
+        state.authTab = 'login';
+        state.cart = [];
+        cacheAuthState();
+        closeModal();
+        renderApp(true);
+    }
 
     // =========================================================================
     // Utilitas Dasar
@@ -180,6 +226,7 @@
     // Data & Sinkronisasi
     // =========================================================================
     async function loadLocalData() {
+        const db = getDb();
         const [categories, units, products, transactions, pendingCount, savedSettings, savedFlags, savedLang] = await Promise.all([
             db.categories.orderBy('nama').toArray(),
             db.units.toArray(),
@@ -235,11 +282,16 @@
     }
 
     async function syncNow(silent = true) {
+        if (state.authRole !== 'tenant') return;
         if (state.isSyncing) return;
         state.isSyncing = true;
         updateStatusPill();
         try {
             const res = await Sync.syncAll();
+            if (res.unauthorized) {
+                handleUnauthorized();
+                return;
+            }
             state.isOnline = !res.offline;
             await loadLocalData();
             renderApp();
@@ -309,17 +361,254 @@
     }
 
     // =========================================================================
+    // Render Auth (Login / Register) & Panel Admin Multi-Tenant
+    // =========================================================================
+    function renderAuthView(root) {
+        const isDark = (document.documentElement.getAttribute('data-theme') || 'light') === 'dark';
+        const lang = getLang();
+        document.title = 'Kasir PWA Offline-First';
+
+        root.innerHTML = `
+            <div class="auth-shell">
+                <div class="auth-topbar">
+                    <div class="seg-tabs" style="margin-bottom:0; width:auto;">
+                        <button type="button" class="seg-tab ${lang === 'id' ? 'active' : ''}" data-set-lang="id" style="padding:5px 12px;">ID</button>
+                        <button type="button" class="seg-tab ${lang === 'en' ? 'active' : ''}" data-set-lang="en" style="padding:5px 12px;">EN</button>
+                    </div>
+                    <button type="button" class="btn btn-icon" data-action="toggle-theme" aria-label="Theme">
+                        ${svg(isDark ? 'sun' : 'moon', 17)}
+                    </button>
+                </div>
+
+                <div class="auth-card">
+                    <div class="auth-brand">
+                        <img src="icons/icon.png" alt="Logo">
+                        <div>
+                            <h1 class="auth-brand-title">Kasir PWA</h1>
+                            <p class="auth-brand-sub">Aplikasi Kasir Offline-First</p>
+                        </div>
+                    </div>
+
+                    <div class="seg-tabs" role="tablist">
+                        <button type="button" class="seg-tab ${state.authTab === 'login' ? 'active' : ''}" data-auth-tab="login">${escapeHtml(t('auth_tab_login'))}</button>
+                        <button type="button" class="seg-tab ${state.authTab === 'register' ? 'active' : ''}" data-auth-tab="register">${escapeHtml(t('auth_tab_register'))}</button>
+                    </div>
+
+                    ${state.authTab === 'login' ? `
+                        <form id="form-auth-login" novalidate>
+                            <div class="form-group">
+                                <label class="form-label" for="auth-login-usn">${escapeHtml(t('auth_username'))}</label>
+                                <input type="text" id="auth-login-usn" name="username" class="neu-input" autocomplete="username" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="${escapeHtml(t('auth_username_placeholder'))}">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" for="auth-login-pw">${escapeHtml(t('auth_password'))}</label>
+                                <div class="pw-wrap">
+                                    <input type="password" id="auth-login-pw" name="password" class="neu-input" autocomplete="current-password" placeholder="${escapeHtml(t('auth_password_placeholder'))}">
+                                    <button type="button" class="pw-toggle" data-toggle-pw="auth-login-pw" aria-label="Toggle Password">${svg('eye', 16)}</button>
+                                </div>
+                            </div>
+                            <button type="submit" class="btn btn-primary btn-block" style="margin-top:6px;">
+                                ${svg('lock', 15)}<span>${escapeHtml(t('auth_login_btn'))}</span>
+                            </button>
+                        </form>
+                    ` : `
+                        <form id="form-auth-register" novalidate>
+                            <div class="form-group">
+                                <label class="form-label" for="auth-reg-toko">${escapeHtml(t('auth_store_name'))}</label>
+                                <input type="text" id="auth-reg-toko" name="nama_toko" class="neu-input" placeholder="${escapeHtml(t('auth_store_placeholder'))}">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" for="auth-reg-usn">${escapeHtml(t('auth_username'))}</label>
+                                <input type="text" id="auth-reg-usn" name="username" class="neu-input" autocomplete="username" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="${escapeHtml(t('auth_username_placeholder'))}">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label" for="auth-reg-pw">${escapeHtml(t('auth_password'))}</label>
+                                <div class="pw-wrap">
+                                    <input type="password" id="auth-reg-pw" name="password" class="neu-input" autocomplete="new-password" placeholder="${escapeHtml(t('auth_password_placeholder'))}">
+                                    <button type="button" class="pw-toggle" data-toggle-pw="auth-reg-pw" aria-label="Toggle Password">${svg('eye', 16)}</button>
+                                </div>
+                            </div>
+                            <button type="submit" class="btn btn-primary btn-block" style="margin-top:6px;">
+                                ${svg('plus', 15)}<span>${escapeHtml(t('auth_register_btn'))}</span>
+                            </button>
+                        </form>
+                    `}
+                </div>
+            </div>
+        `;
+    }
+
+    function renderAdminTenantRowsHtml() {
+        const q = state.adminSearch.trim().toLowerCase();
+        const filtered = state.adminTenants.filter((tn) => {
+            if (!q) return true;
+            return String(tn.nama_toko || '').toLowerCase().includes(q)
+                || String(tn.username || '').toLowerCase().includes(q);
+        });
+
+        if (filtered.length === 0) {
+            return `<div class="empty-state">${escapeHtml(t('admin_no_tenant'))}</div>`;
+        }
+
+        return filtered.map((tn) => {
+            const revealed = state.adminRevealedIds.has(tn.id);
+            const pwVal = tn.password || '';
+            const pwDisplay = revealed ? (pwVal || '-') : '••••••••';
+            return `
+                <div class="tenant-card-row" data-tenant-row="${escapeHtml(tn.id)}">
+                    <div class="tenant-top">
+                        <div style="min-width:0;">
+                            <div class="tenant-title">${escapeHtml(tn.nama_toko)}</div>
+                            <div class="item-meta">@${escapeHtml(tn.username)}</div>
+                        </div>
+                        <span class="badge ${Number(tn.fitur_aktif_count) < Number(tn.fitur_total_count) ? 'badge-warn' : 'badge-success'}" style="white-space:nowrap;">
+                            ${Number(tn.fitur_aktif_count)}/${Number(tn.fitur_total_count)} ${escapeHtml(t('admin_stat_features'))}
+                        </span>
+                    </div>
+
+                    <div class="tenant-cred-box">
+                        <span class="tenant-cred-pair">
+                            ${svg('user', 13)}
+                            <span>USN:</span>
+                            <span class="tenant-cred-val">${escapeHtml(tn.username)}</span>
+                        </span>
+                        <span class="tenant-cred-pair">
+                            ${svg('key', 13)}
+                            <span>PW:</span>
+                            <span class="tenant-cred-val" data-pw-val="${escapeHtml(tn.id)}">${escapeHtml(pwDisplay)}</span>
+                        </span>
+                        <span class="tenant-cred-actions">
+                            <button type="button" class="btn btn-icon btn-sm" data-admin-toggle-pw="${escapeHtml(tn.id)}" title="Tampilkan / Sembunyikan">
+                                ${svg(revealed ? 'eyeOff' : 'eye', 14)}
+                            </button>
+                            <button type="button" class="btn btn-icon btn-sm" data-admin-copy-pw="${escapeHtml(tn.id)}" title="Salin Password">
+                                ${svg('copy', 14)}
+                            </button>
+                        </span>
+                    </div>
+
+                    <div class="tenant-meta-row">
+                        <span class="item-meta">${Number(tn.produk_count)} ${escapeHtml(t('admin_stat_products'))} · ${Number(tn.transaksi_count)} ${escapeHtml(t('admin_stat_tx'))}</span>
+                        <div class="tenant-actions">
+                            <button type="button" class="btn btn-sm btn-primary" data-admin-open-features="${escapeHtml(tn.id)}">
+                                ${svg('sliders', 13)}<span>${escapeHtml(t('admin_feat_btn'))}</span>
+                            </button>
+                            <button type="button" class="btn btn-sm" data-admin-edit-tenant="${escapeHtml(tn.id)}">
+                                ${svg('edit', 13)}<span>${escapeHtml(t('admin_edit_btn'))}</span>
+                            </button>
+                            <button type="button" class="btn btn-sm btn-danger" data-admin-del-tenant="${escapeHtml(tn.id)}">
+                                ${svg('trash', 13)}<span>${escapeHtml(t('admin_del_btn'))}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function renderAdminMultiTenantBody() {
+        return `
+            <div class="section-header" style="margin-bottom:8px;">
+                <h2 class="section-title">${svg('users', 16)} ${escapeHtml(t('admin_tenants_title'))} (${state.adminTenants.length})</h2>
+                <button type="button" class="btn btn-sm" data-action="admin-refresh-tenants">${svg('sync', 13)}<span>${escapeHtml(t('admin_refresh_btn'))}</span></button>
+            </div>
+            <div class="search-box">
+                ${svg('search', 15)}
+                <input type="search" id="admin-search-input" class="neu-input" placeholder="${escapeHtml(t('admin_search_tenant'))}" value="${escapeHtml(state.adminSearch)}">
+            </div>
+            <div id="admin-tenant-list" class="neu-card" style="margin-bottom:14px; padding:4px 12px;">
+                ${renderAdminTenantRowsHtml()}
+            </div>
+
+            <div class="neu-card" style="margin-bottom:12px;">
+                <form id="form-admin-password" novalidate>
+                    <div class="admin-group-title" style="margin-top:0;">${escapeHtml(t('admin_account_title'))} (@${escapeHtml(state.adminUsername || '311202')})</div>
+                    <div class="form-group">
+                        <label class="form-label" for="admin-new-usn">${escapeHtml(t('admin_new_usn'))}</label>
+                        <input type="text" id="admin-new-usn" name="new_username" class="neu-input" placeholder="${escapeHtml(state.adminUsername || '311202')}">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="admin-old-pass">${escapeHtml(t('admin_old_pass'))}</label>
+                        <input type="password" id="admin-old-pass" name="old_password" class="neu-input" autocomplete="current-password">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="admin-new-pass">${escapeHtml(t('admin_new_pass'))}</label>
+                        <input type="password" id="admin-new-pass" name="new_password" class="neu-input" autocomplete="new-password">
+                    </div>
+                    <button type="submit" class="btn btn-block">${escapeHtml(t('admin_pass_save_btn'))}</button>
+                </form>
+            </div>
+
+            <button type="button" class="btn btn-danger btn-block" data-action="admin-logout">${svg('logout', 15)}<span>${escapeHtml(t('admin_logout_full'))}</span></button>
+        `;
+    }
+
+    function renderAdminDashboardView(root) {
+        const isDark = (document.documentElement.getAttribute('data-theme') || 'light') === 'dark';
+        document.title = t('admin_panel_title');
+
+        root.innerHTML = `
+            <header class="app-header">
+                <div class="brand-row">
+                    <img class="brand-logo" src="icons/icon.png" alt="Logo">
+                    <div class="brand-wrap">
+                        <h1 class="brand-title">Panel Admin</h1>
+                        <span class="brand-sub">${escapeHtml(t('admin_tenants_title'))}</span>
+                    </div>
+                </div>
+                <div class="header-actions">
+                    <button type="button" class="btn btn-icon" data-action="toggle-theme" aria-label="Theme">
+                        ${svg(isDark ? 'sun' : 'moon', 17)}
+                    </button>
+                </div>
+            </header>
+            <main id="app-main" class="app-main">
+                <div class="admin-shell">
+                    ${renderAdminMultiTenantBody()}
+                </div>
+            </main>
+        `;
+    }
+
+    async function loadAdminTenantsAndRefresh() {
+        const res = await apiRequest('admin_tenants', 'GET');
+        if (res.offline || res.serverDown) {
+            showToast(t('admin_offline_err'), 'error');
+            return false;
+        }
+        if (res.status === 401) {
+            handleUnauthorized();
+            return false;
+        }
+        if (res.ok && res.data) {
+            state.adminTenants = res.data.tenants || [];
+            if (res.data.admin_username) state.adminUsername = res.data.admin_username;
+            return true;
+        }
+        return false;
+    }
+
+    // =========================================================================
     // Render Shell & Navigasi
     // =========================================================================
     function renderApp(resetScroll = false) {
         const root = document.getElementById('app-root');
         if (!root) return;
 
+        if (!state.authRole) {
+            renderAuthView(root);
+            return;
+        }
+        if (state.authRole === 'admin') {
+            renderAdminDashboardView(root);
+            return;
+        }
+
         const prevMain = document.getElementById('app-main');
         const prevScroll = (!resetScroll && prevMain) ? prevMain.scrollTop : 0;
 
         const isDark = (document.documentElement.getAttribute('data-theme') || 'light') === 'dark';
-        const appName = state.settings.app_name || 'Kasir Heidy';
+        const appName = state.settings.app_name || 'Kasir PWA';
         const appSubtitle = state.settings.app_subtitle || 'Aplikasi Kasir Offline-First';
         const appLogo = state.settings.app_logo_url || 'icons/icon.png';
         document.title = appName;
@@ -875,6 +1164,7 @@
                 return;
             }
 
+            const db = getDb();
             await db.transaction('rw', db.transactions, db.products, async () => {
                 await db.transactions.put(res.data || txRecord);
                 for (const d of preparedItems) {
@@ -1662,12 +1952,9 @@
     function openSettingsModal() {
         const s = state.settings;
         const lang = getLang();
-        openModal(`
-            <div class="section-header">
-                <h3 class="section-title">${escapeHtml(t('settings_title'))}</h3>
-                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
-            </div>
+        const tab = state.settingsTab === 'account' ? 'account' : 'store';
 
+        const storeTabHtml = `
             <div class="form-group">
                 <span class="form-label">${escapeHtml(t('settings_lang_label'))}</span>
                 <div class="seg-tabs" style="margin-bottom:0;">
@@ -1676,26 +1963,24 @@
                 </div>
             </div>
 
-            <div class="settings-logo-box">
+            <div class="settings-logo-box" style="margin-bottom:12px;">
                 <img id="settings-logo-img" class="settings-logo-preview" src="${escapeHtml(s.app_logo_url || 'icons/icon.png')}" alt="Logo">
                 <div style="flex:1; min-width:0;">
                     <div class="form-label" style="margin-bottom:6px;">${escapeHtml(t('settings_logo_label'))}</div>
                     <input type="file" id="settings-logo-file" accept="image/png,image/jpeg,image/webp" hidden>
-                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <div class="settings-logo-actions">
                         <label for="settings-logo-file" class="btn btn-sm" style="cursor:pointer;">${escapeHtml(t('settings_logo_pick'))}</label>
-                        <span id="settings-logo-filename" class="item-meta" style="margin:0;"></span>
+                        <button type="button" class="btn btn-sm" data-action="upload-logo">${escapeHtml(t('settings_logo_short'))}</button>
+                        <button type="button" class="btn btn-sm" data-action="reset-logo">${escapeHtml(t('settings_logo_reset_short'))}</button>
                     </div>
+                    <span id="settings-logo-filename" class="item-meta" style="display:block; margin-top:4px;"></span>
                 </div>
-            </div>
-            <div class="settings-btn-row" style="margin-bottom:14px;">
-                <button type="button" class="btn btn-primary btn-sm" data-action="upload-logo">${escapeHtml(t('settings_logo_save'))}</button>
-                <button type="button" class="btn btn-sm" data-action="reset-logo">${escapeHtml(t('settings_logo_reset'))}</button>
             </div>
 
             <form id="form-settings" novalidate>
                 <div class="form-group">
                     <label class="form-label" for="set-app-name">${escapeHtml(t('settings_app_name'))}</label>
-                    <input type="text" id="set-app-name" name="app_name" class="neu-input" value="${escapeHtml(s.app_name || '')}" placeholder="Kasir Heidy">
+                    <input type="text" id="set-app-name" name="app_name" class="neu-input" value="${escapeHtml(s.app_name || '')}" placeholder="Kasir PWA">
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="set-app-subtitle">${escapeHtml(t('settings_app_sub'))}</label>
@@ -1705,13 +1990,81 @@
                     <label class="form-label" for="set-receipt-footer">${escapeHtml(t('settings_receipt_footer'))}</label>
                     <input type="text" id="set-receipt-footer" name="receipt_footer" class="neu-input" value="${escapeHtml(s.receipt_footer || '')}" placeholder="Terima kasih telah berbelanja">
                 </div>
-                <button type="submit" class="btn btn-primary btn-block" style="margin-bottom:8px;">${escapeHtml(t('settings_save_btn'))}</button>
+                <button type="submit" class="btn btn-primary btn-block">${escapeHtml(t('settings_save_btn'))}</button>
             </form>
+        `;
 
-            <button type="button" class="btn btn-block" data-action="open-about">
-                ${svg('info', 15)}
-                <span>${escapeHtml(t('settings_about_btn'))}</span>
-            </button>
+        const accountTabHtml = `
+            ${state.currentTenant ? `
+                <div class="settings-account-banner">
+                    <span class="settings-account-id">
+                        ${svg('user', 14)}
+                        <span>${escapeHtml(t('settings_logged_in_as'))}</span>
+                    </span>
+                    <span class="settings-account-pill">@${escapeHtml(state.currentTenant.username || '')}</span>
+                </div>
+
+                <form id="form-tenant-account" novalidate>
+                    <div class="form-group">
+                        <label class="form-label" for="set-account-usn">${escapeHtml(t('auth_username'))}</label>
+                        <input type="text" id="set-account-usn" name="username" class="neu-input" value="${escapeHtml(state.currentTenant.username || '')}" autocomplete="username" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="${escapeHtml(t('auth_username_placeholder'))}">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="set-account-pw">${escapeHtml(t('admin_new_pass_optional'))}</label>
+                        <div class="pw-wrap">
+                            <input type="password" id="set-account-pw" name="password" class="neu-input" autocomplete="new-password" placeholder="${escapeHtml(t('auth_password_placeholder'))}">
+                            <button type="button" class="pw-toggle" data-toggle-pw="set-account-pw" aria-label="Toggle Password">${svg('eye', 16)}</button>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-block">${svg('key', 15)}<span>${escapeHtml(t('settings_save_account'))}</span></button>
+                </form>
+            ` : ''}
+
+            <div class="settings-footer-grid">
+                <button type="button" class="btn" data-action="open-about">
+                    ${svg('info', 15)}
+                    <span>${escapeHtml(t('settings_about_btn'))}</span>
+                </button>
+                <button type="button" class="btn btn-danger" data-action="open-logout-confirm">
+                    ${svg('logout', 15)}
+                    <span>${escapeHtml(t('auth_logout_btn'))}</span>
+                </button>
+            </div>
+        `;
+
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('settings_title'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+
+            <div class="seg-tabs" role="tablist" style="margin-bottom:12px;">
+                <button type="button" class="seg-tab ${tab === 'store' ? 'active' : ''}" data-stab="store">${escapeHtml(t('settings_tab_store'))}</button>
+                <button type="button" class="seg-tab ${tab === 'account' ? 'active' : ''}" data-stab="account">${escapeHtml(t('settings_tab_account'))}</button>
+            </div>
+
+            ${tab === 'store' ? storeTabHtml : accountTabHtml}
+        `);
+    }
+
+    function openLogoutConfirmModal() {
+        const storeName = state.currentTenant ? `${state.currentTenant.nama_toko} (@${state.currentTenant.username})` : (state.settings.app_name || '');
+        const warnHtml = state.pendingCount > 0
+            ? `<div class="disabled-banner" style="margin-bottom:12px;">${svg('alert', 16)}<span>${escapeHtml(t('auth_logout_offline_warn', { count: state.pendingCount }))}</span></div>`
+            : '';
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('auth_logout_confirm_title'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+            ${warnHtml}
+            <p style="margin:0 0 14px; color:var(--text-secondary);">
+                ${escapeHtml(t('auth_logout_confirm_msg'))} <strong>${escapeHtml(storeName)}</strong>?
+            </p>
+            <div style="display:flex; gap:8px; justify-content:flex-end;">
+                <button type="button" class="btn" data-close-modal="1">${escapeHtml(t('btn_cancel'))}</button>
+                <button type="button" class="btn btn-danger" data-action="confirm-logout">${escapeHtml(t('auth_logout_yes'))}</button>
+            </div>
         `);
     }
 
@@ -1768,8 +2121,23 @@
         document.getElementById('admin-login-pass')?.focus();
     }
 
-    function openAdminPanelModal(features) {
-        const list = Array.isArray(features) && features.length ? features : state.adminFeatures;
+    function openAdminPanelModal(tenants = null) {
+        if (Array.isArray(tenants)) {
+            state.adminTenants = tenants;
+        }
+        state.adminActiveTenant = null;
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('admin_panel_title'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+            ${renderAdminMultiTenantBody()}
+        `);
+    }
+
+    function openAdminTenantFeaturesModal(tenant, features) {
+        state.adminActiveTenant = tenant;
+        const list = Array.isArray(features) && features.length ? features : [];
         state.adminFeatures = list;
 
         const groupTitles = {
@@ -1804,9 +2172,10 @@
 
         openModal(`
             <div class="section-header">
-                <h3 class="section-title">${escapeHtml(t('admin_panel_title'))}</h3>
+                <h3 class="section-title">${escapeHtml(t('admin_control_for'))} ${escapeHtml(tenant.nama_toko)}</h3>
                 <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
             </div>
+            <div class="item-meta" style="margin-bottom:10px;">@${escapeHtml(tenant.username)}</div>
 
             <div class="settings-btn-row" style="margin-bottom:8px;">
                 <button type="button" class="btn btn-sm" data-action="admin-enable-all">${escapeHtml(t('admin_enable_all'))}</button>
@@ -1815,24 +2184,55 @@
 
             ${groupsHtml}
 
-            <button type="button" class="btn btn-primary btn-block" data-action="admin-save-features" style="margin:14px 0;">
+            <button type="button" class="btn btn-primary btn-block" data-action="admin-save-features" data-tenant-id="${escapeHtml(tenant.id)}" style="margin:14px 0 8px;">
                 ${svg('check', 15)}<span>${escapeHtml(t('admin_save_features'))}</span>
             </button>
+            <button type="button" class="btn btn-block" data-action="admin-back-list" data-close-mode="${state.authRole === 'admin' ? 'close' : 'modal'}">
+                ${escapeHtml(t('admin_back_to_list'))}
+            </button>
+        `);
+    }
 
-            <form id="form-admin-password" novalidate style="padding-top:12px; border-top:1px solid var(--border); margin-bottom:10px;">
-                <div class="admin-group-title" style="margin-top:0;">${escapeHtml(t('admin_change_pass_title'))}</div>
+    function openAdminEditTenantModal(tenant) {
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('admin_edit_tenant_title'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+            <form id="form-admin-edit-tenant" novalidate>
+                <input type="hidden" name="id" value="${escapeHtml(tenant.id)}">
                 <div class="form-group">
-                    <label class="form-label" for="admin-old-pass">${escapeHtml(t('admin_old_pass'))}</label>
-                    <input type="password" id="admin-old-pass" name="old_password" class="neu-input" autocomplete="current-password">
+                    <label class="form-label" for="adm-edit-toko">${escapeHtml(t('auth_store_name'))}</label>
+                    <input type="text" id="adm-edit-toko" name="nama_toko" class="neu-input" value="${escapeHtml(tenant.nama_toko || '')}">
                 </div>
                 <div class="form-group">
-                    <label class="form-label" for="admin-new-pass">${escapeHtml(t('admin_new_pass'))}</label>
-                    <input type="password" id="admin-new-pass" name="new_password" class="neu-input" autocomplete="new-password">
+                    <label class="form-label" for="adm-edit-usn">${escapeHtml(t('auth_username'))}</label>
+                    <input type="text" id="adm-edit-usn" name="username" class="neu-input" value="${escapeHtml(tenant.username || '')}">
                 </div>
-                <button type="submit" class="btn btn-block">${escapeHtml(t('admin_pass_save_btn'))}</button>
+                <div class="form-group">
+                    <label class="form-label" for="adm-edit-pw">${escapeHtml(t('admin_new_pass_optional'))}</label>
+                    <input type="text" id="adm-edit-pw" name="password" class="neu-input" placeholder="${escapeHtml(tenant.password || '')}">
+                </div>
+                <button type="submit" class="btn btn-primary btn-block" style="margin-bottom:8px;">${escapeHtml(t('cat_save_btn'))}</button>
+                <button type="button" class="btn btn-block" data-action="admin-back-list" data-close-mode="${state.authRole === 'admin' ? 'close' : 'modal'}">${escapeHtml(t('btn_cancel'))}</button>
             </form>
+        `);
+        document.getElementById('adm-edit-toko')?.focus();
+    }
 
-            <button type="button" class="btn btn-danger btn-block" data-action="admin-logout">${escapeHtml(t('admin_logout_btn'))}</button>
+    function openAdminDeleteTenantModal(tenant) {
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('admin_del_tenant_title'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+            <p style="margin:0 0 14px; color:var(--text-secondary);">
+                ${escapeHtml(t('admin_del_tenant_msg'))} <strong>${escapeHtml(tenant.nama_toko)} (@${escapeHtml(tenant.username)})</strong>?
+            </p>
+            <div style="display:flex; gap:8px; justify-content:flex-end;">
+                <button type="button" class="btn" data-action="admin-back-list" data-close-mode="${state.authRole === 'admin' ? 'close' : 'modal'}">${escapeHtml(t('btn_cancel'))}</button>
+                <button type="button" class="btn btn-danger" data-admin-confirm-del="${escapeHtml(tenant.id)}">${escapeHtml(t('btn_yes_del'))}</button>
+            </div>
         `);
     }
 
@@ -2143,12 +2543,137 @@
                 return;
             }
 
+            const stabBtn = e.target.closest('[data-stab]');
+            if (stabBtn) {
+                state.settingsTab = stabBtn.getAttribute('data-stab');
+                openSettingsModal();
+                return;
+            }
+
+            const authTabBtn = e.target.closest('[data-auth-tab]');
+            if (authTabBtn) {
+                state.authTab = authTabBtn.getAttribute('data-auth-tab');
+                renderApp(true);
+                return;
+            }
+
+            const pwToggleBtn = e.target.closest('[data-toggle-pw]');
+            if (pwToggleBtn) {
+                const targetId = pwToggleBtn.getAttribute('data-toggle-pw');
+                const inp = document.getElementById(targetId);
+                if (inp) {
+                    const show = inp.type === 'password';
+                    inp.type = show ? 'text' : 'password';
+                    pwToggleBtn.innerHTML = svg(show ? 'eyeOff' : 'eye', 16);
+                }
+                return;
+            }
+
+            const admTogglePw = e.target.closest('[data-admin-toggle-pw]');
+            if (admTogglePw) {
+                const tid = admTogglePw.getAttribute('data-admin-toggle-pw');
+                if (state.adminRevealedIds.has(tid)) {
+                    state.adminRevealedIds.delete(tid);
+                } else {
+                    state.adminRevealedIds.add(tid);
+                }
+                const listEl = document.getElementById('admin-tenant-list');
+                if (listEl) listEl.innerHTML = renderAdminTenantRowsHtml();
+                return;
+            }
+
+            const admCopyPw = e.target.closest('[data-admin-copy-pw]');
+            if (admCopyPw) {
+                const tid = admCopyPw.getAttribute('data-admin-copy-pw');
+                const tenant = state.adminTenants.find((x) => x.id === tid);
+                const pw = tenant ? (tenant.password || '') : '';
+                if (pw && navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(pw).then(() => showToast(t('admin_copied'), 'success')).catch(() => {});
+                } else if (pw) {
+                    showToast(pw, 'info');
+                }
+                return;
+            }
+
+            const admOpenFeat = e.target.closest('[data-admin-open-features]');
+            if (admOpenFeat) {
+                const tid = admOpenFeat.getAttribute('data-admin-open-features');
+                const tenant = state.adminTenants.find((x) => x.id === tid);
+                if (!tenant) return;
+                await withButtonLoading(admOpenFeat, async () => {
+                    const res = await apiRequest('admin_get_features', 'GET', null, 15000, { tenant_id: tid });
+                    if (res.offline || res.serverDown) {
+                        showToast(t('admin_offline_err'), 'error');
+                        return;
+                    }
+                    if (res.status === 401) {
+                        handleUnauthorized();
+                        return;
+                    }
+                    if (res.ok && res.data) {
+                        openAdminTenantFeaturesModal(tenant, res.data.features || []);
+                    }
+                });
+                return;
+            }
+
+            const admEditBtn = e.target.closest('[data-admin-edit-tenant]');
+            if (admEditBtn) {
+                const tenant = state.adminTenants.find((x) => x.id === admEditBtn.getAttribute('data-admin-edit-tenant'));
+                if (tenant) openAdminEditTenantModal(tenant);
+                return;
+            }
+
+            const admDelBtn = e.target.closest('[data-admin-del-tenant]');
+            if (admDelBtn) {
+                const tenant = state.adminTenants.find((x) => x.id === admDelBtn.getAttribute('data-admin-del-tenant'));
+                if (tenant) openAdminDeleteTenantModal(tenant);
+                return;
+            }
+
+            const admConfirmDel = e.target.closest('[data-admin-confirm-del]');
+            if (admConfirmDel) {
+                const tid = admConfirmDel.getAttribute('data-admin-confirm-del');
+                await withButtonLoading(admConfirmDel, async () => {
+                    const res = await apiRequest('admin_delete_tenant', 'POST', { id: tid });
+                    if (res.offline || res.serverDown) {
+                        showToast(t('admin_offline_err'), 'error');
+                        return;
+                    }
+                    if (res.status === 401) {
+                        handleUnauthorized();
+                        return;
+                    }
+                    if (!res.ok) {
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    showToast(t('admin_tenant_deleted'), 'success');
+                    await loadAdminTenantsAndRefresh();
+                    if (state.authRole === 'admin') {
+                        closeModal();
+                        renderApp();
+                    } else {
+                        openAdminPanelModal();
+                    }
+                });
+                return;
+            }
+
             const actionBtn = e.target.closest('[data-action]');
             if (actionBtn) {
                 const act = actionBtn.getAttribute('data-action');
                 if (act === 'toggle-theme') toggleTheme();
                 else if (act === 'open-settings') openSettingsModal();
                 else if (act === 'open-about') openAboutModal();
+                else if (act === 'open-logout-confirm') openLogoutConfirmModal();
+                else if (act === 'confirm-logout') {
+                    await withButtonLoading(actionBtn, async () => {
+                        await apiRequest('logout', 'POST', {});
+                        handleUnauthorized();
+                        showToast(t('auth_logged_out_ok'), 'info');
+                    });
+                }
                 else if (act === 'check-update') handleCheckUpdate(actionBtn);
                 else if (act === 'install-pwa') {
                     const installed = typeof global.triggerInstallPrompt === 'function'
@@ -2163,6 +2688,23 @@
                 else if (act === 'sync-now') syncNow(false);
                 else if (act === 'clear-cart') { state.cart = []; renderApp(); }
                 else if (act === 'checkout') handleCheckout(actionBtn);
+                else if (act === 'admin-refresh-tenants') {
+                    await withButtonLoading(actionBtn, async () => {
+                        const ok = await loadAdminTenantsAndRefresh();
+                        if (ok) {
+                            const listEl = document.getElementById('admin-tenant-list');
+                            if (listEl) listEl.innerHTML = renderAdminTenantRowsHtml();
+                            if (state.authRole === 'admin') renderApp();
+                        }
+                    });
+                }
+                else if (act === 'admin-back-list') {
+                    if (actionBtn.getAttribute('data-close-mode') === 'close') {
+                        closeModal();
+                    } else {
+                        openAdminPanelModal();
+                    }
+                }
                 else if (act === 'admin-enable-all') {
                     document.querySelectorAll('[data-feat-toggle]').forEach((cb) => { cb.checked = true; });
                 }
@@ -2170,39 +2712,50 @@
                     document.querySelectorAll('[data-feat-toggle]').forEach((cb) => { cb.checked = false; });
                 }
                 else if (act === 'admin-save-features') {
+                    const targetTenantId = actionBtn.getAttribute('data-tenant-id') || (state.adminActiveTenant && state.adminActiveTenant.id) || (state.currentTenant && state.currentTenant.id) || '';
                     const flags = {};
                     document.querySelectorAll('[data-feat-toggle]').forEach((cb) => {
                         flags[cb.getAttribute('data-feat-toggle')] = cb.checked;
                     });
                     await withButtonLoading(actionBtn, async () => {
-                        const res = await apiRequest('admin_save_features', 'POST', { flags });
+                        const res = await apiRequest('admin_save_features', 'POST', { tenant_id: targetTenantId, flags });
                         if (res.offline || res.serverDown) {
                             showToast(t('admin_offline_err'), 'error');
                             return;
                         }
                         if (res.status === 401) {
-                            showToast(res.message || t('err_generic'), 'error');
-                            openAdminLoginModal();
+                            handleUnauthorized();
                             return;
                         }
                         if (!res.ok) {
                             showToast(res.message || t('err_generic'), 'error');
                             return;
                         }
-                        if (res.data && res.data.feature_flags) {
+                        if (res.data && res.data.feature_flags && state.currentTenant && state.currentTenant.id === targetTenantId) {
                             state.featureFlags = res.data.feature_flags;
                             await setPref('feature_flags', state.featureFlags);
                         }
                         if (res.data && Array.isArray(res.data.features)) {
                             state.adminFeatures = res.data.features;
                         }
+                        await loadAdminTenantsAndRefresh();
                         showToast(t('admin_features_saved'), 'success');
+                        if (state.authRole === 'admin') {
+                            closeModal();
+                            renderApp();
+                        } else {
+                            openAdminPanelModal();
+                        }
                     });
                 }
                 else if (act === 'admin-logout') {
                     await withButtonLoading(actionBtn, async () => {
                         await apiRequest('admin_logout', 'POST', {});
-                        closeModal();
+                        if (state.authRole === 'admin') {
+                            handleUnauthorized();
+                        } else {
+                            closeModal();
+                        }
                     });
                 }
                 return;
@@ -2359,6 +2912,7 @@
                         showToast(res.message || t('err_generic'), 'error');
                         return;
                     }
+                    const db = getDb();
                     await db[tableMap[entity]].delete(id);
                     if (res.offline) {
                         await Sync.enqueue(entity, actionMap[entity], { id });
@@ -2412,6 +2966,10 @@
             } else if (e.target.id === 'riwayat-search-input') {
                 state.riwayatSearch = e.target.value;
                 renderRiwayatListRegion();
+            } else if (e.target.id === 'admin-search-input') {
+                state.adminSearch = e.target.value;
+                const listEl = document.getElementById('admin-tenant-list');
+                if (listEl) listEl.innerHTML = renderAdminTenantRowsHtml();
             } else if (e.target.id === 'kasir-diskon') {
                 state.diskon = Number(e.target.value) || 0;
                 updateKasirTotalsDisplay();
@@ -2485,13 +3043,161 @@
         document.addEventListener('submit', async (e) => {
             const form = e.target;
             const formId = form && form.getAttribute ? form.getAttribute('id') : '';
-            if (!['form-kategori', 'form-satuan', 'form-produk', 'form-add-stock', 'form-settings', 'form-admin-login', 'form-admin-password'].includes(formId)) return;
+            if (!['form-auth-login', 'form-auth-register', 'form-tenant-account', 'form-kategori', 'form-satuan', 'form-produk', 'form-add-stock', 'form-settings', 'form-admin-login', 'form-admin-password', 'form-admin-edit-tenant'].includes(formId)) return;
             e.preventDefault();
             clearFormErrors(form);
 
             const fd = new FormData(form);
             const raw = Object.fromEntries(fd.entries());
             const submitBtn = form.querySelector('button[type="submit"]');
+
+            if (formId === 'form-auth-login') {
+                const errs = {};
+                if (!raw.username.trim()) errs.username = [t('err_usn_req')];
+                if (!raw.password) errs.password = [t('err_admin_pass_req')];
+                if (Object.keys(errs).length) {
+                    showFormErrors(form, errs);
+                    return;
+                }
+                await withButtonLoading(submitBtn, async () => {
+                    const res = await apiRequest('login', 'POST', {
+                        username: raw.username.trim(),
+                        password: raw.password
+                    });
+                    if (res.offline || res.serverDown) {
+                        showToast(t('auth_offline_login'), 'error');
+                        return;
+                    }
+                    if (!res.ok || !res.data) {
+                        if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    if (res.data.remember_token) setAuthToken(res.data.remember_token);
+                    state.authRole = res.data.role;
+                    state.currentTenant = res.data.tenant || null;
+                    if (res.data.admin_username) state.adminUsername = res.data.admin_username;
+                    state.cart = [];
+                    state.view = 'view-dashboard';
+                    cacheAuthState();
+                    showToast(t('auth_logged_in_ok'), 'success');
+                    if (state.authRole === 'admin') {
+                        await loadAdminTenantsAndRefresh();
+                        renderApp(true);
+                    } else if (state.currentTenant) {
+                        initTenantDb(state.currentTenant.id);
+                        await loadLocalData();
+                        renderApp(true);
+                        await syncNow(true);
+                    }
+                });
+                return;
+            } else if (formId === 'form-auth-register') {
+                const errs = {};
+                if (!raw.nama_toko.trim()) errs.nama_toko = [t('err_store_req')];
+                if (!raw.username.trim()) errs.username = [t('err_usn_req')];
+                if (!raw.password || raw.password.length < 4) errs.password = [t('err_pw_min')];
+                if (Object.keys(errs).length) {
+                    showFormErrors(form, errs);
+                    return;
+                }
+                await withButtonLoading(submitBtn, async () => {
+                    const res = await apiRequest('register', 'POST', {
+                        nama_toko: raw.nama_toko.trim(),
+                        username: raw.username.trim(),
+                        password: raw.password
+                    });
+                    if (res.offline || res.serverDown) {
+                        showToast(t('auth_offline_login'), 'error');
+                        return;
+                    }
+                    if (!res.ok || !res.data) {
+                        if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    if (res.data.remember_token) setAuthToken(res.data.remember_token);
+                    state.authRole = 'tenant';
+                    state.currentTenant = res.data.tenant;
+                    state.cart = [];
+                    state.view = 'view-dashboard';
+                    cacheAuthState();
+                    initTenantDb(state.currentTenant.id);
+                    showToast(t('auth_registered_ok'), 'success');
+                    await syncNow(true);
+                });
+                return;
+            } else if (formId === 'form-admin-edit-tenant') {
+                const errs = {};
+                if (!raw.nama_toko.trim()) errs.nama_toko = [t('err_store_req')];
+                if (!raw.username.trim()) errs.username = [t('err_usn_req')];
+                if (raw.password && raw.password.length < 4) errs.password = [t('err_pw_min')];
+                if (Object.keys(errs).length) {
+                    showFormErrors(form, errs);
+                    return;
+                }
+                await withButtonLoading(submitBtn, async () => {
+                    const res = await apiRequest('admin_update_tenant', 'POST', {
+                        id: raw.id,
+                        nama_toko: raw.nama_toko.trim(),
+                        username: raw.username.trim(),
+                        password: raw.password || ''
+                    });
+                    if (res.offline || res.serverDown) {
+                        showToast(t('admin_offline_err'), 'error');
+                        return;
+                    }
+                    if (res.status === 401) {
+                        handleUnauthorized();
+                        return;
+                    }
+                    if (!res.ok) {
+                        if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    showToast(t('admin_tenant_saved'), 'success');
+                    await loadAdminTenantsAndRefresh();
+                    if (state.authRole === 'admin') {
+                        closeModal();
+                        renderApp();
+                    } else {
+                        openAdminPanelModal();
+                    }
+                });
+                return;
+            } else if (formId === 'form-tenant-account') {
+                const username = String(raw.username || '').trim();
+                const password = String(raw.password || '');
+                const errs = {};
+                if (!username) errs.username = [t('err_usn_req')];
+                if (password && password.length < 4) errs.password = [t('err_pw_min')];
+                if (Object.keys(errs).length) {
+                    showFormErrors(form, errs);
+                    return;
+                }
+                await withButtonLoading(submitBtn, async () => {
+                    const res = await apiRequest('update_account', 'POST', { username, password });
+                    if (res.offline || res.serverDown) {
+                        showToast(t('settings_account_offline'), 'error');
+                        return;
+                    }
+                    if (res.status === 401) {
+                        handleUnauthorized();
+                        return;
+                    }
+                    if (!res.ok || !res.data || !res.data.tenant) {
+                        if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    state.currentTenant = res.data.tenant;
+                    cacheAuthState();
+                    showToast(t('settings_account_saved'), 'success');
+                    openSettingsModal();
+                });
+                return;
+            }
 
             if (formId === 'form-kategori') {
                 if (!raw.nama.trim()) {
@@ -2513,6 +3219,7 @@
                         showToast(res.message || t('err_generic'), 'error');
                         return;
                     }
+                    const db = getDb();
                     await db.categories.put(res.data || record);
                     if (res.offline) {
                         await Sync.enqueue('category', 'save_category', record);
@@ -2550,6 +3257,7 @@
                         showToast(res.message || t('err_generic'), 'error');
                         return;
                     }
+                    const db = getDb();
                     await db.units.put(res.data || record);
                     if (res.offline) {
                         await Sync.enqueue('unit', 'save_unit', record);
@@ -2602,6 +3310,7 @@
                         showToast(res.message || t('err_generic'), 'error');
                         return;
                     }
+                    const db = getDb();
                     await db.products.put(Object.assign({}, record, res.data || {}));
                     if (res.offline) {
                         await Sync.enqueue('product', 'save_product', record);
@@ -2630,6 +3339,7 @@
                         showToast(res.message || t('err_generic'), 'error');
                         return;
                     }
+                    const db = getDb();
                     const existing = await db.products.get(raw.id);
                     if (existing) {
                         existing.stok = res.data && res.data.stok !== undefined
@@ -2695,18 +3405,23 @@
                         showFormErrors(form, res.errors && Object.keys(res.errors).length ? res.errors : { password: [res.message || t('err_generic')] });
                         return;
                     }
-                    if (res.data && res.data.feature_flags) {
+                    if (res.data && res.data.feature_flags && state.currentTenant) {
                         state.featureFlags = res.data.feature_flags;
                         await setPref('feature_flags', state.featureFlags);
                     }
-                    openAdminPanelModal((res.data && res.data.features) || []);
+                    if (res.data && res.data.admin_username) {
+                        state.adminUsername = res.data.admin_username;
+                    }
+                    openAdminPanelModal((res.data && res.data.tenants) || []);
                 });
             } else if (formId === 'form-admin-password') {
                 const oldPass = String(raw.old_password || '');
+                const newUsn = String(raw.new_username || '').trim();
                 const newPass = String(raw.new_password || '');
                 const errs = {};
                 if (!oldPass) errs.old_password = [t('err_admin_old_pass_req')];
-                if (newPass.length < 4) errs.new_password = [t('err_admin_new_pass_min')];
+                if (!newUsn && newPass.length < 4) errs.new_password = [t('err_admin_new_pass_min')];
+                if (newPass && newPass.length < 4) errs.new_password = [t('err_admin_new_pass_min')];
                 if (Object.keys(errs).length) {
                     showFormErrors(form, errs);
                     return;
@@ -2714,6 +3429,7 @@
                 await withButtonLoading(submitBtn, async () => {
                     const res = await apiRequest('admin_change_password', 'POST', {
                         old_password: oldPass,
+                        new_username: newUsn,
                         new_password: newPass
                     });
                     if (res.offline || res.serverDown) {
@@ -2721,8 +3437,7 @@
                         return;
                     }
                     if (res.status === 401) {
-                        showToast(res.message || t('err_generic'), 'error');
-                        openAdminLoginModal();
+                        handleUnauthorized();
                         return;
                     }
                     if (!res.ok) {
@@ -2730,8 +3445,14 @@
                         showToast(res.message || t('err_generic'), 'error');
                         return;
                     }
+                    if (res.data && res.data.admin_username) {
+                        state.adminUsername = res.data.admin_username;
+                    }
                     form.reset();
-                    showToast(t('admin_pass_saved'), 'success');
+                    showToast(t('admin_account_saved'), 'success');
+                    if (state.authRole === 'admin') {
+                        renderApp();
+                    }
                 });
             }
         });
@@ -2742,13 +3463,38 @@
     // =========================================================================
     async function init() {
         initNativePwaGuards();
-        const savedTheme = await getPref('theme', null);
-        if (savedTheme) applyTheme(savedTheme);
         bindGlobalEvents();
-        await loadLocalData();
-        renderApp();
-        startSyncWatcher();
-        syncNow(true);
+
+        if (!state.authRole && BOOTSTRAP.forceClearAuth && navigator.onLine) {
+            clearAuthToken();
+            try { localStorage.removeItem(AUTH_CACHE_KEY); } catch (_) {}
+        }
+
+        // Fallback offline auth dari cache lokal bila server belum merespons
+        if (!state.authRole && !navigator.onLine) {
+            const cached = getCachedAuthState();
+            if (cached && cached.role === 'tenant' && cached.tenant && cached.tenant.id) {
+                state.authRole = 'tenant';
+                state.currentTenant = cached.tenant;
+            }
+        }
+
+        if (state.authRole === 'tenant' && state.currentTenant) {
+            cacheAuthState();
+            initTenantDb(state.currentTenant.id);
+            const savedTheme = await getPref('theme', null);
+            if (savedTheme) applyTheme(savedTheme);
+            await loadLocalData();
+            renderApp();
+            startSyncWatcher();
+            syncNow(true);
+        } else if (state.authRole === 'admin') {
+            renderApp();
+            await loadAdminTenantsAndRefresh();
+            renderApp();
+        } else {
+            renderApp();
+        }
     }
 
     if (document.readyState === 'loading') {

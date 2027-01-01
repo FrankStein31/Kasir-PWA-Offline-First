@@ -4,23 +4,24 @@ declare(strict_types=1);
 require_once __DIR__ . '/../repositories/kategori-repository.php';
 require_once __DIR__ . '/../repositories/satuan-repository.php';
 require_once __DIR__ . '/../repositories/produk-repository.php';
+require_once __DIR__ . '/../repositories/transaksi-repository.php';
 require_once __DIR__ . '/../repositories/pengaturan-repository.php';
 require_once __DIR__ . '/../repositories/admin-repository.php';
 
-function serviceBootstrapData(PDO $pdo): array
+function serviceBootstrapData(PDO $pdo, string $tenantId): array
 {
     return [
-        'app_version' => defined('APP_VERSION') ? APP_VERSION : '1.0.7',
-        'categories' => repoFindAllKategori($pdo),
-        'units' => repoFindAllSatuan($pdo),
-        'products' => repoFindAllProduk($pdo),
-        'transactions' => repoFindRecentTransaksi($pdo, 150),
-        'settings' => repoGetAllPengaturan($pdo),
-        'feature_flags' => repoGetFiturFlagsMap($pdo),
+        'app_version' => defined('APP_VERSION') ? APP_VERSION : '1.1.0',
+        'categories' => repoFindAllKategori($pdo, $tenantId),
+        'units' => repoFindAllSatuan($pdo, $tenantId),
+        'products' => repoFindAllProduk($pdo, $tenantId),
+        'transactions' => repoFindRecentTransaksi($pdo, $tenantId, 150),
+        'settings' => repoGetAllPengaturan($pdo, $tenantId),
+        'feature_flags' => repoGetFiturFlagsMap($pdo, $tenantId),
     ];
 }
 
-function serviceSaveKategori(PDO $pdo, array $input, ?string $id = null): array
+function serviceSaveKategori(PDO $pdo, string $tenantId, array $input, ?string $id = null): array
 {
     $now = date('Y-m-d H:i:s');
     $payload = [
@@ -32,26 +33,26 @@ function serviceSaveKategori(PDO $pdo, array $input, ?string $id = null): array
         'now' => $now,
     ];
 
-    if ($id !== null && repoFindKategoriById($pdo, $id) !== null) {
-        repoUpdateKategori($pdo, $id, $payload);
+    if ($id !== null && repoFindKategoriById($pdo, $tenantId, $id) !== null) {
+        repoUpdateKategori($pdo, $tenantId, $id, $payload);
     } else {
-        $existing = repoFindKategoriById($pdo, $payload['id']);
+        $existing = repoFindKategoriById($pdo, $tenantId, $payload['id']);
         if ($existing !== null) {
-            repoUpdateKategori($pdo, $payload['id'], $payload);
+            repoUpdateKategori($pdo, $tenantId, $payload['id'], $payload);
         } else {
-            repoCreateKategori($pdo, $payload);
+            repoCreateKategori($pdo, $tenantId, $payload);
         }
     }
 
-    return repoFindKategoriById($pdo, $payload['id']) ?? $payload;
+    return repoFindKategoriById($pdo, $tenantId, $payload['id']) ?? $payload;
 }
 
-function serviceDeleteKategori(PDO $pdo, string $id): void
+function serviceDeleteKategori(PDO $pdo, string $tenantId, string $id): void
 {
-    repoDeleteKategori($pdo, $id, date('Y-m-d H:i:s'));
+    repoDeleteKategori($pdo, $tenantId, $id, date('Y-m-d H:i:s'));
 }
 
-function serviceSaveSatuan(PDO $pdo, array $input, ?string $id = null): array
+function serviceSaveSatuan(PDO $pdo, string $tenantId, array $input, ?string $id = null): array
 {
     $now = date('Y-m-d H:i:s');
     $payload = [
@@ -63,26 +64,26 @@ function serviceSaveSatuan(PDO $pdo, array $input, ?string $id = null): array
         'now' => $now,
     ];
 
-    if ($id !== null && repoFindSatuanById($pdo, $id) !== null) {
-        repoUpdateSatuan($pdo, $id, $payload);
+    if ($id !== null && repoFindSatuanById($pdo, $tenantId, $id) !== null) {
+        repoUpdateSatuan($pdo, $tenantId, $id, $payload);
     } else {
-        $existing = repoFindSatuanById($pdo, $payload['id']);
+        $existing = repoFindSatuanById($pdo, $tenantId, $payload['id']);
         if ($existing !== null) {
-            repoUpdateSatuan($pdo, $payload['id'], $payload);
+            repoUpdateSatuan($pdo, $tenantId, $payload['id'], $payload);
         } else {
-            repoCreateSatuan($pdo, $payload);
+            repoCreateSatuan($pdo, $tenantId, $payload);
         }
     }
 
-    return repoFindSatuanById($pdo, $payload['id']) ?? $payload;
+    return repoFindSatuanById($pdo, $tenantId, $payload['id']) ?? $payload;
 }
 
-function serviceDeleteSatuan(PDO $pdo, string $id): void
+function serviceDeleteSatuan(PDO $pdo, string $tenantId, string $id): void
 {
-    repoDeleteSatuan($pdo, $id, date('Y-m-d H:i:s'));
+    repoDeleteSatuan($pdo, $tenantId, $id, date('Y-m-d H:i:s'));
 }
 
-function serviceSaveProduk(PDO $pdo, array $input, ?string $id = null): array
+function serviceSaveProduk(PDO $pdo, string $tenantId, array $input, ?string $id = null): array
 {
     $now = date('Y-m-d H:i:s');
     $payload = [
@@ -99,36 +100,36 @@ function serviceSaveProduk(PDO $pdo, array $input, ?string $id = null): array
         'now' => $now,
     ];
 
-    if ($id !== null && repoFindProdukById($pdo, $id) !== null) {
-        repoUpdateProduk($pdo, $id, $payload);
+    if ($id !== null && repoFindProdukById($pdo, $tenantId, $id) !== null) {
+        repoUpdateProduk($pdo, $tenantId, $id, $payload);
     } else {
-        $existing = repoFindProdukById($pdo, $payload['id']);
+        $existing = repoFindProdukById($pdo, $tenantId, $payload['id']);
         if ($existing !== null) {
-            repoUpdateProduk($pdo, $payload['id'], $payload);
+            repoUpdateProduk($pdo, $tenantId, $payload['id'], $payload);
         } else {
-            repoCreateProduk($pdo, $payload);
+            repoCreateProduk($pdo, $tenantId, $payload);
         }
     }
 
-    return repoFindProdukById($pdo, $payload['id']) ?? $payload;
+    return repoFindProdukById($pdo, $tenantId, $payload['id']) ?? $payload;
 }
 
-function serviceDeleteProduk(PDO $pdo, string $id): void
+function serviceDeleteProduk(PDO $pdo, string $tenantId, string $id): void
 {
-    repoDeleteProduk($pdo, $id, date('Y-m-d H:i:s'));
+    repoDeleteProduk($pdo, $tenantId, $id, date('Y-m-d H:i:s'));
 }
 
-function serviceAddProdukStok(PDO $pdo, string $id, float $qtyTambah): array
+function serviceAddProdukStok(PDO $pdo, string $tenantId, string $id, float $qtyTambah): array
 {
-    $produk = repoFindProdukById($pdo, $id);
+    $produk = repoFindProdukById($pdo, $tenantId, $id);
     if ($produk === null) {
         throw new RuntimeException('Produk tidak ditemukan.');
     }
-    repoAddProdukStok($pdo, $id, $qtyTambah, date('Y-m-d H:i:s'));
-    return repoFindProdukById($pdo, $id) ?? $produk;
+    repoAddProdukStok($pdo, $tenantId, $id, $qtyTambah, date('Y-m-d H:i:s'));
+    return repoFindProdukById($pdo, $tenantId, $id) ?? $produk;
 }
 
-function serviceSaveSettings(PDO $pdo, array $input): array
+function serviceSaveSettings(PDO $pdo, string $tenantId, array $input): array
 {
     $now = date('Y-m-d H:i:s');
     $allowedKeys = ['app_name', 'app_subtitle', 'receipt_footer'];
@@ -138,13 +139,13 @@ function serviceSaveSettings(PDO $pdo, array $input): array
             if ($key === 'app_name' && $val === '') {
                 $val = 'Kasir Heidy';
             }
-            repoSavePengaturan($pdo, $key, $val, $now);
+            repoSavePengaturan($pdo, $tenantId, $key, $val, $now);
         }
     }
-    return repoGetAllPengaturan($pdo);
+    return repoGetAllPengaturan($pdo, $tenantId);
 }
 
-function serviceUploadLogo(PDO $pdo, array $file): array
+function serviceUploadLogo(PDO $pdo, string $tenantId, array $file): array
 {
     if (empty($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         throw new RuntimeException('File logo gagal diunggah.');
@@ -165,14 +166,14 @@ function serviceUploadLogo(PDO $pdo, array $file): array
     }
 
     $rootDir = dirname(__DIR__, 2);
-    $customDir = $rootDir . '/icons/custom';
+    $customDir = $rootDir . '/icons/custom/' . $tenantId;
     if (!is_dir($customDir) && !mkdir($customDir, 0755, true) && !is_dir($customDir)) {
         throw new RuntimeException('Gagal membuat direktori penyimpanan logo.');
     }
 
-    $current = repoGetAllPengaturan($pdo);
+    $current = repoGetAllPengaturan($pdo, $tenantId);
     $oldLogo = $current['app_logo_url'] ?? '';
-    if (str_starts_with($oldLogo, 'icons/custom/')) {
+    if (str_starts_with($oldLogo, 'icons/custom/' . $tenantId . '/')) {
         $oldPath = $rootDir . '/' . strtok($oldLogo, '?');
         if (is_file($oldPath)) {
             @unlink($oldPath);
@@ -185,24 +186,24 @@ function serviceUploadLogo(PDO $pdo, array $file): array
         throw new RuntimeException('Gagal menyimpan file logo.');
     }
 
-    $relativeUrl = 'icons/custom/' . $filename;
-    repoSavePengaturan($pdo, 'app_logo_url', $relativeUrl, date('Y-m-d H:i:s'));
+    $relativeUrl = 'icons/custom/' . $tenantId . '/' . $filename;
+    repoSavePengaturan($pdo, $tenantId, 'app_logo_url', $relativeUrl, date('Y-m-d H:i:s'));
 
-    return repoGetAllPengaturan($pdo);
+    return repoGetAllPengaturan($pdo, $tenantId);
 }
 
-function serviceResetLogo(PDO $pdo): array
+function serviceResetLogo(PDO $pdo, string $tenantId): array
 {
     $rootDir = dirname(__DIR__, 2);
-    $current = repoGetAllPengaturan($pdo);
+    $current = repoGetAllPengaturan($pdo, $tenantId);
     $oldLogo = $current['app_logo_url'] ?? '';
-    if (str_starts_with($oldLogo, 'icons/custom/')) {
+    if (str_starts_with($oldLogo, 'icons/custom/' . $tenantId . '/')) {
         $oldPath = $rootDir . '/' . strtok($oldLogo, '?');
         if (is_file($oldPath)) {
             @unlink($oldPath);
         }
     }
 
-    repoSavePengaturan($pdo, 'app_logo_url', 'icons/icon.png', date('Y-m-d H:i:s'));
-    return repoGetAllPengaturan($pdo);
+    repoSavePengaturan($pdo, $tenantId, 'app_logo_url', 'icons/icon.png', date('Y-m-d H:i:s'));
+    return repoGetAllPengaturan($pdo, $tenantId);
 }

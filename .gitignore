@@ -1,3 +1,4 @@
 .agents
 .env
+backend/config/.vault_key
 *.log

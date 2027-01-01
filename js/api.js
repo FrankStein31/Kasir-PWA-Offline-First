@@ -1,6 +1,30 @@
 (function (global) {
     'use strict';
 
+    const AUTH_TOKEN_KEY = 'kasir_auth_token';
+
+    function getAuthToken() {
+        try {
+            return localStorage.getItem(AUTH_TOKEN_KEY) || '';
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function setAuthToken(token) {
+        try {
+            if (token) {
+                localStorage.setItem(AUTH_TOKEN_KEY, token);
+            } else {
+                localStorage.removeItem(AUTH_TOKEN_KEY);
+            }
+        } catch (_) {}
+    }
+
+    function clearAuthToken() {
+        setAuthToken('');
+    }
+
     async function safeParseJson(response) {
         if (response.status >= 500) {
             return {
@@ -29,17 +53,30 @@
         }
     }
 
-    async function request(action, method = 'GET', body = null, timeoutMs = 15000) {
-        const url = `api.php?action=${encodeURIComponent(action)}`;
+    async function request(action, method = 'GET', body = null, timeoutMs = 15000, queryParams = null) {
+        let url = `api.php?action=${encodeURIComponent(action)}`;
+        if (queryParams && typeof queryParams === 'object') {
+            for (const [k, v] of Object.entries(queryParams)) {
+                if (v !== undefined && v !== null && v !== '') {
+                    url += `&${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`;
+                }
+            }
+        }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+        const headers = {
+            'Accept': 'application/json'
+        };
+        const tok = getAuthToken();
+        if (tok) {
+            headers['X-Auth-Token'] = tok;
+        }
 
         const options = {
             method,
             signal: controller.signal,
-            headers: {
-                'Accept': 'application/json'
-            }
+            headers
         };
 
         if (body !== null && method !== 'GET') {
@@ -82,11 +119,17 @@
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+        const headers = { 'Accept': 'application/json' };
+        const tok = getAuthToken();
+        if (tok) {
+            headers['X-Auth-Token'] = tok;
+        }
+
         try {
             const res = await fetch(url, {
                 method: 'POST',
                 signal: controller.signal,
-                headers: { 'Accept': 'application/json' },
+                headers,
                 body: formData
             });
             clearTimeout(timer);
@@ -114,5 +157,5 @@
         }
     }
 
-    global.KasirAPI = { request, upload };
+    global.KasirAPI = { request, upload, getAuthToken, setAuthToken, clearAuthToken };
 })(window);

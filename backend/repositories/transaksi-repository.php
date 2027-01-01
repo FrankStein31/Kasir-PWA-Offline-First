@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function repoFindTransaksiByClientUuid(PDO $pdo, string $clientUuid): ?array
+function repoFindTransaksiByClientUuid(PDO $pdo, string $tenantId, string $clientUuid): ?array
 {
     $stmt = $pdo->prepare(
         'SELECT id, ktd_client_uuid AS client_uuid, ktd_nomor_nota AS nomor_nota, ktd_tanggal AS tanggal,
@@ -11,37 +11,39 @@ function repoFindTransaksiByClientUuid(PDO $pdo, string $clientUuid): ?array
                 CAST(ktd_jumlah_bayar AS DOUBLE) AS jumlah_bayar,
                 CAST(ktd_kembalian AS DOUBLE) AS kembalian, ktd_catatan AS catatan
          FROM kasir_transaksi_datas
-         WHERE ktd_client_uuid = :uuid
+         WHERE ktd_tenant_id = :tenant_id AND ktd_client_uuid = :uuid
          LIMIT 1'
     );
-    $stmt->execute([':uuid' => $clientUuid]);
+    $stmt->execute([':tenant_id' => $tenantId, ':uuid' => $clientUuid]);
     $row = $stmt->fetch();
     return $row ?: null;
 }
 
-function repoCountTransaksiToday(PDO $pdo, string $datePrefix): int
+function repoCountTransaksiToday(PDO $pdo, string $tenantId, string $datePrefix): int
 {
     $stmt = $pdo->prepare(
-        'SELECT COUNT(*) FROM kasir_transaksi_datas WHERE ktd_tanggal LIKE :prefix'
+        'SELECT COUNT(*) FROM kasir_transaksi_datas
+         WHERE ktd_tenant_id = :tenant_id AND ktd_tanggal LIKE :prefix'
     );
-    $stmt->execute([':prefix' => $datePrefix . '%']);
+    $stmt->execute([':tenant_id' => $tenantId, ':prefix' => $datePrefix . '%']);
     return (int) $stmt->fetchColumn();
 }
 
-function repoCreateTransaksi(PDO $pdo, array $data): void
+function repoCreateTransaksi(PDO $pdo, string $tenantId, array $data): void
 {
     $stmt = $pdo->prepare(
         'INSERT INTO kasir_transaksi_datas
-            (id, ktd_client_uuid, ktd_nomor_nota, ktd_tanggal, ktd_metode_bayar, ktd_total_item,
+            (id, ktd_tenant_id, ktd_client_uuid, ktd_nomor_nota, ktd_tanggal, ktd_metode_bayar, ktd_total_item,
              ktd_subtotal, ktd_diskon, ktd_total_akhir, ktd_jumlah_bayar, ktd_kembalian, ktd_catatan,
              ktd_created_at, ktd_updated_at)
          VALUES
-            (:id, :client_uuid, :nomor_nota, :tanggal, :metode_bayar, :total_item,
+            (:id, :tenant_id, :client_uuid, :nomor_nota, :tanggal, :metode_bayar, :total_item,
              :subtotal, :diskon, :total_akhir, :jumlah_bayar, :kembalian, :catatan,
              :created_at, :updated_at)'
     );
     $stmt->execute([
         ':id' => $data['id'],
+        ':tenant_id' => $tenantId,
         ':client_uuid' => $data['client_uuid'],
         ':nomor_nota' => $data['nomor_nota'],
         ':tanggal' => $data['tanggal'],
@@ -86,7 +88,7 @@ function repoCreateTransaksiDetail(PDO $pdo, array $detail): void
     ]);
 }
 
-function repoFindRecentTransaksi(PDO $pdo, int $limit = 100): array
+function repoFindRecentTransaksi(PDO $pdo, string $tenantId, int $limit = 100): array
 {
     $stmt = $pdo->prepare(
         'SELECT id, ktd_client_uuid AS client_uuid, ktd_nomor_nota AS nomor_nota, ktd_tanggal AS tanggal,
@@ -96,9 +98,11 @@ function repoFindRecentTransaksi(PDO $pdo, int $limit = 100): array
                 CAST(ktd_jumlah_bayar AS DOUBLE) AS jumlah_bayar,
                 CAST(ktd_kembalian AS DOUBLE) AS kembalian, ktd_catatan AS catatan
          FROM kasir_transaksi_datas
+         WHERE ktd_tenant_id = :tenant_id
          ORDER BY ktd_tanggal DESC, ktd_created_at DESC
          LIMIT :lim'
     );
+    $stmt->bindValue(':tenant_id', $tenantId, PDO::PARAM_STR);
     $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
     $stmt->execute();
     $rows = $stmt->fetchAll();

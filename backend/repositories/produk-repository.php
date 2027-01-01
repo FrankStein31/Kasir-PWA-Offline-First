@@ -1,9 +1,9 @@
 <?php
 declare(strict_types=1);
 
-function repoFindAllProduk(PDO $pdo): array
+function repoFindAllProduk(PDO $pdo, string $tenantId): array
 {
-    $stmt = $pdo->query(
+    $stmt = $pdo->prepare(
         'SELECT p.id, p.kpd_kategori_id AS kategori_id, p.kpd_satuan_dasar_id AS satuan_dasar_id,
                 p.kpd_kode AS kode, p.kpd_nama AS nama,
                 CAST(p.kpd_harga_jual AS DOUBLE) AS harga_jual,
@@ -20,13 +20,14 @@ function repoFindAllProduk(PDO $pdo): array
          FROM kasir_produk_datas p
          LEFT JOIN kasir_kategori_datas k ON k.id = p.kpd_kategori_id
          LEFT JOIN kasir_satuan_datas s ON s.id = p.kpd_satuan_dasar_id
-         WHERE p.kpd_deleted_at IS NULL
+         WHERE p.kpd_tenant_id = :tenant_id AND p.kpd_deleted_at IS NULL
          ORDER BY p.kpd_nama ASC'
     );
+    $stmt->execute([':tenant_id' => $tenantId]);
     return $stmt->fetchAll();
 }
 
-function repoFindProdukById(PDO $pdo, string $id): ?array
+function repoFindProdukById(PDO $pdo, string $tenantId, string $id): ?array
 {
     $stmt = $pdo->prepare(
         'SELECT p.id, p.kpd_kategori_id AS kategori_id, p.kpd_satuan_dasar_id AS satuan_dasar_id,
@@ -40,26 +41,27 @@ function repoFindProdukById(PDO $pdo, string $id): ?array
                 CAST(s.ksd_faktor_dasar AS DOUBLE) AS satuan_faktor
          FROM kasir_produk_datas p
          LEFT JOIN kasir_satuan_datas s ON s.id = p.kpd_satuan_dasar_id
-         WHERE p.id = :id AND p.kpd_deleted_at IS NULL
+         WHERE p.id = :id AND p.kpd_tenant_id = :tenant_id AND p.kpd_deleted_at IS NULL
          LIMIT 1'
     );
-    $stmt->execute([':id' => $id]);
+    $stmt->execute([':id' => $id, ':tenant_id' => $tenantId]);
     $row = $stmt->fetch();
     return $row ?: null;
 }
 
-function repoCreateProduk(PDO $pdo, array $data): void
+function repoCreateProduk(PDO $pdo, string $tenantId, array $data): void
 {
     $stmt = $pdo->prepare(
         'INSERT INTO kasir_produk_datas
-            (id, kpd_kategori_id, kpd_satuan_dasar_id, kpd_kode, kpd_nama, kpd_harga_jual, kpd_harga_modal,
+            (id, kpd_tenant_id, kpd_kategori_id, kpd_satuan_dasar_id, kpd_kode, kpd_nama, kpd_harga_jual, kpd_harga_modal,
              kpd_stok, kpd_stok_minimum, kpd_aktif, kpd_created_at, kpd_updated_at, kpd_deleted_at)
          VALUES
-            (:id, :kategori_id, :satuan_dasar_id, :kode, :nama, :harga_jual, :harga_modal,
+            (:id, :tenant_id, :kategori_id, :satuan_dasar_id, :kode, :nama, :harga_jual, :harga_modal,
              :stok, :stok_minimum, :aktif, :created_at, :updated_at, NULL)'
     );
     $stmt->execute([
         ':id' => $data['id'],
+        ':tenant_id' => $tenantId,
         ':kategori_id' => $data['kategori_id'],
         ':satuan_dasar_id' => $data['satuan_dasar_id'],
         ':kode' => $data['kode'] ?? null,
@@ -74,7 +76,7 @@ function repoCreateProduk(PDO $pdo, array $data): void
     ]);
 }
 
-function repoUpdateProduk(PDO $pdo, string $id, array $data): void
+function repoUpdateProduk(PDO $pdo, string $tenantId, string $id, array $data): void
 {
     $stmt = $pdo->prepare(
         'UPDATE kasir_produk_datas
@@ -88,10 +90,11 @@ function repoUpdateProduk(PDO $pdo, string $id, array $data): void
              kpd_stok_minimum = :stok_minimum,
              kpd_aktif = :aktif,
              kpd_updated_at = :updated_at
-         WHERE id = :id AND kpd_deleted_at IS NULL'
+         WHERE id = :id AND kpd_tenant_id = :tenant_id AND kpd_deleted_at IS NULL'
     );
     $stmt->execute([
         ':id' => $id,
+        ':tenant_id' => $tenantId,
         ':kategori_id' => $data['kategori_id'],
         ':satuan_dasar_id' => $data['satuan_dasar_id'],
         ':kode' => $data['kode'] ?? null,
@@ -105,37 +108,40 @@ function repoUpdateProduk(PDO $pdo, string $id, array $data): void
     ]);
 }
 
-function repoDeleteProduk(PDO $pdo, string $id, string $now): void
+function repoDeleteProduk(PDO $pdo, string $tenantId, string $id, string $now): void
 {
     $stmt = $pdo->prepare(
-        'UPDATE kasir_produk_datas SET kpd_deleted_at = :now, kpd_updated_at = :now2 WHERE id = :id'
+        'UPDATE kasir_produk_datas SET kpd_deleted_at = :now, kpd_updated_at = :now2
+         WHERE id = :id AND kpd_tenant_id = :tenant_id'
     );
-    $stmt->execute([':id' => $id, ':now' => $now, ':now2' => $now]);
+    $stmt->execute([':id' => $id, ':tenant_id' => $tenantId, ':now' => $now, ':now2' => $now]);
 }
 
-function repoDecrementProdukStok(PDO $pdo, string $id, float $qtyTerpakai, string $now): void
+function repoDecrementProdukStok(PDO $pdo, string $tenantId, string $id, float $qtyTerpakai, string $now): void
 {
     $stmt = $pdo->prepare(
         'UPDATE kasir_produk_datas
          SET kpd_stok = GREATEST(0, COALESCE(kpd_stok, 0) - :qty), kpd_updated_at = :now
-         WHERE id = :id'
+         WHERE id = :id AND kpd_tenant_id = :tenant_id'
     );
     $stmt->execute([
         ':id' => $id,
+        ':tenant_id' => $tenantId,
         ':qty' => $qtyTerpakai,
         ':now' => $now,
     ]);
 }
 
-function repoAddProdukStok(PDO $pdo, string $id, float $qtyTambah, string $now): void
+function repoAddProdukStok(PDO $pdo, string $tenantId, string $id, float $qtyTambah, string $now): void
 {
     $stmt = $pdo->prepare(
         'UPDATE kasir_produk_datas
          SET kpd_stok = COALESCE(kpd_stok, 0) + :qty, kpd_updated_at = :now
-         WHERE id = :id AND kpd_deleted_at IS NULL'
+         WHERE id = :id AND kpd_tenant_id = :tenant_id AND kpd_deleted_at IS NULL'
     );
     $stmt->execute([
         ':id' => $id,
+        ':tenant_id' => $tenantId,
         ':qty' => $qtyTambah,
         ':now' => $now,
     ]);

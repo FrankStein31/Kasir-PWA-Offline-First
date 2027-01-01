@@ -3,28 +3,64 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/backend/config/app.php';
 require_once __DIR__ . '/backend/config/database.php';
+require_once __DIR__ . '/backend/helpers/ulid.php';
+require_once __DIR__ . '/backend/helpers/security.php';
 require_once __DIR__ . '/backend/repositories/pengaturan-repository.php';
 require_once __DIR__ . '/backend/repositories/admin-repository.php';
 
+startHardenedSession(30 * 24 * 60 * 60);
+
 $appSettings = [
-    'app_name' => 'Kasir Heidy',
+    'app_name' => 'Kasir PWA',
     'app_subtitle' => 'Aplikasi Kasir Offline-First',
     'app_logo_url' => 'icons/icon.png',
     'receipt_footer' => 'Terima kasih telah berbelanja',
 ];
 $featureFlags = [];
-try {
-    $pdo = getDbConnection();
-    $appSettings = repoGetAllPengaturan($pdo);
-    $featureFlags = repoGetFiturFlagsMap($pdo);
-} catch (Throwable $e) {
-    // Tetap berjalan menggunakan pengaturan default saat offline/DB belum siap
-    foreach (getDefaultFiturKontrolList() as $row) {
-        $featureFlags[$row['kode']] = true;
-    }
+foreach (getDefaultFiturKontrolList() as $row) {
+    $featureFlags[$row['kode']] = true;
 }
 
-$appName = $appSettings['app_name'] ?: 'Kasir Heidy';
+$auth = [
+    'authenticated' => false,
+    'role' => null,
+    'tenant' => null,
+    'adminUsername' => null,
+];
+
+$forceClearAuth = enforceAuthEpoch();
+
+try {
+    $pdo = getDbConnection();
+    restoreSessionFromRememberToken($pdo);
+
+    if (!empty($_SESSION['kasir_tenant_id'])) {
+        $tenantId = (string) $_SESSION['kasir_tenant_id'];
+        $appSettings = repoGetAllPengaturan($pdo, $tenantId);
+        $featureFlags = repoGetFiturFlagsMap($pdo, $tenantId);
+        $auth = [
+            'authenticated' => true,
+            'role' => 'tenant',
+            'tenant' => [
+                'id' => $tenantId,
+                'username' => (string) ($_SESSION['kasir_tenant_username'] ?? ''),
+                'nama_toko' => (string) ($_SESSION['kasir_tenant_nama_toko'] ?? $appSettings['app_name']),
+            ],
+            'adminUsername' => !empty($_SESSION['kasir_admin_auth']) ? (string) ($_SESSION['kasir_admin_username'] ?? '311202') : null,
+        ];
+    } elseif (!empty($_SESSION['kasir_admin_auth'])) {
+        $auth = [
+            'authenticated' => true,
+            'role' => 'admin',
+            'tenant' => null,
+            'adminUsername' => (string) ($_SESSION['kasir_admin_username'] ?? '311202'),
+        ];
+    }
+} catch (Throwable $e) {
+    // Tetap berjalan menggunakan pengaturan default saat offline/DB belum siap
+}
+
+$appName = $appSettings['app_name'] ?: 'Kasir PWA';
 $appLogo = $appSettings['app_logo_url'] ?: 'icons/icon.png';
 
 $manifestJson = json_encode([
@@ -72,6 +108,8 @@ $manifestBase64 = base64_encode($manifestJson ?: '{}');
         })();
         window.__KASIR_BOOTSTRAP__ = <?php echo json_encode([
             'appVersion' => APP_VERSION,
+            'auth' => $auth,
+            'forceClearAuth' => $forceClearAuth || !$auth['authenticated'],
             'settings' => $appSettings,
             'featureFlags' => $featureFlags,
         ]); ?>;

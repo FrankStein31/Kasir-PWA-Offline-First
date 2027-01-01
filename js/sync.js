@@ -1,10 +1,14 @@
 (function (global) {
     'use strict';
 
-    const { db } = global.KasirDB;
     const { request } = global.KasirAPI;
 
+    function getActiveDb() {
+        return global.KasirDB.getDb();
+    }
+
     async function enqueue(entity, action, payload) {
+        const db = getActiveDb();
         await db.syncQueue.add({
             entity,
             action,
@@ -15,19 +19,24 @@
     }
 
     async function getPendingCount() {
+        const db = getActiveDb();
         return db.syncQueue.count();
     }
 
     async function flushQueue() {
+        const db = getActiveDb();
         const items = await db.syncQueue.orderBy('queueId').toArray();
         let synced = 0;
 
         for (const item of items) {
             const res = await request(item.action, 'POST', item.payload);
+            if (res.status === 401) {
+                return { stoppedOffline: false, unauthorized: true, synced };
+            }
             if (res.offline || res.status === 0 || res.status >= 500) {
                 return { stoppedOffline: true, isHtmlSessionExpired: Boolean(res.isHtmlSessionExpired), synced };
             }
-            if (res.ok || res.status === 422 || res.status === 404) {
+            if (res.ok || res.status === 422 || res.status === 404 || res.status === 403) {
                 await db.syncQueue.delete(item.queueId);
                 synced++;
             }
@@ -38,6 +47,9 @@
 
     async function pullBootstrap() {
         const res = await request('bootstrap', 'GET');
+        if (res.status === 401) {
+            return { ok: false, unauthorized: true, offline: false };
+        }
         if (!res.ok || !res.data) {
             return {
                 ok: false,
@@ -52,6 +64,7 @@
             return { ok: true, skippedOverwrite: true, appVersion: res.data.app_version || null };
         }
 
+        const db = getActiveDb();
         const { categories = [], units = [], products = [], transactions = [], settings = null, feature_flags = null, app_version = null } = res.data;
 
         await db.transaction('rw', db.categories, db.units, db.products, db.transactions, db.appPrefs, async () => {
@@ -81,6 +94,9 @@
 
     async function syncAll() {
         const flushRes = await flushQueue();
+        if (flushRes.unauthorized) {
+            return { ok: false, unauthorized: true, offline: false, synced: flushRes.synced };
+        }
         if (flushRes.stoppedOffline) {
             return {
                 ok: false,
@@ -93,6 +109,7 @@
         const pullRes = await pullBootstrap();
         return {
             ok: pullRes.ok,
+            unauthorized: Boolean(pullRes.unauthorized),
             offline: Boolean(pullRes.offline),
             serverDown: Boolean(pullRes.serverDown),
             isHtmlSessionExpired: Boolean(pullRes.isHtmlSessionExpired),

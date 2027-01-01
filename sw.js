@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kasir-heidy-v122-admin-panel';
+const CACHE_NAME = 'kasir-heidy-v134-vault-heal';
 
 const APP_SHELL_ASSETS = [
   './',

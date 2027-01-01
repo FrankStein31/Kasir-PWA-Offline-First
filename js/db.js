@@ -1,19 +1,44 @@
 /**
- * Penyimpanan Lokal IndexedDB menggunakan Dexie.js (Offline-First)
+ * Penyimpanan Lokal IndexedDB menggunakan Dexie.js (Offline-First & Terisolasi per Tenant)
  */
 (function (global) {
     'use strict';
 
-    const db = new Dexie('kasir_heidy_db');
+    let currentTenantKey = 'default';
+    let db = openDatabase('kasir_heidy_db');
 
-    db.version(1).stores({
-        categories: 'id, nama',
-        units: 'id, nama, kode, grup',
-        products: 'id, kategori_id, satuan_dasar_id, nama, kode, aktif',
-        transactions: 'id, client_uuid, nomor_nota, tanggal, metode_bayar',
-        syncQueue: '++queueId, entity, action, status, createdAt',
-        appPrefs: 'key'
-    });
+    function openDatabase(dbName) {
+        const instance = new Dexie(dbName);
+        instance.version(1).stores({
+            categories: 'id, nama',
+            units: 'id, nama, kode, grup',
+            products: 'id, kategori_id, satuan_dasar_id, nama, kode, aktif',
+            transactions: 'id, client_uuid, nomor_nota, tanggal, metode_bayar',
+            syncQueue: '++queueId, entity, action, status, createdAt',
+            appPrefs: 'key'
+        });
+        return instance;
+    }
+
+    function initTenantDb(tenantId) {
+        const safeKey = String(tenantId || 'default').replace(/[^a-zA-Z0-9_-]/g, '');
+        if (safeKey === currentTenantKey && db) {
+            return db;
+        }
+        try {
+            if (db && typeof db.close === 'function') {
+                db.close();
+            }
+        } catch (_) {}
+        currentTenantKey = safeKey;
+        const dbName = safeKey === 'default' ? 'kasir_heidy_db' : `kasir_heidy_db_${safeKey}`;
+        db = openDatabase(dbName);
+        return db;
+    }
+
+    function getDb() {
+        return db;
+    }
 
     function generateUlid() {
         const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -58,7 +83,9 @@
     }
 
     global.KasirDB = {
-        db,
+        get db() { return db; },
+        getDb,
+        initTenantDb,
         generateUlid,
         generateUuid,
         getPref,

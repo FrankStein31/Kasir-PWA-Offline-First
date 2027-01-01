@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/backend/config/app.php';
 require_once __DIR__ . '/backend/config/database.php';
 require_once __DIR__ . '/backend/repositories/pengaturan-repository.php';
+require_once __DIR__ . '/backend/repositories/admin-repository.php';
 
 $appSettings = [
     'app_name' => 'Kasir Heidy',
@@ -11,11 +12,16 @@ $appSettings = [
     'app_logo_url' => 'icons/icon.png',
     'receipt_footer' => 'Terima kasih telah berbelanja',
 ];
+$featureFlags = [];
 try {
     $pdo = getDbConnection();
     $appSettings = repoGetAllPengaturan($pdo);
+    $featureFlags = repoGetFiturFlagsMap($pdo);
 } catch (Throwable $e) {
     // Tetap berjalan menggunakan pengaturan default saat offline/DB belum siap
+    foreach (getDefaultFiturKontrolList() as $row) {
+        $featureFlags[$row['kode']] = true;
+    }
 }
 
 $appName = $appSettings['app_name'] ?: 'Kasir Heidy';
@@ -67,6 +73,7 @@ $manifestBase64 = base64_encode($manifestJson ?: '{}');
         window.__KASIR_BOOTSTRAP__ = <?php echo json_encode([
             'appVersion' => APP_VERSION,
             'settings' => $appSettings,
+            'featureFlags' => $featureFlags,
         ]); ?>;
     </script>
 </head>

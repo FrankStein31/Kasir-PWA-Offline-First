@@ -52,7 +52,7 @@
             return { ok: true, skippedOverwrite: true, appVersion: res.data.app_version || null };
         }
 
-        const { categories = [], units = [], products = [], transactions = [], settings = null, app_version = null } = res.data;
+        const { categories = [], units = [], products = [], transactions = [], settings = null, feature_flags = null, app_version = null } = res.data;
 
         await db.transaction('rw', db.categories, db.units, db.products, db.transactions, db.appPrefs, async () => {
             await db.categories.clear();
@@ -69,6 +69,10 @@
 
             if (settings) {
                 await db.appPrefs.put({ key: 'settings', value: settings });
+            }
+
+            if (feature_flags && typeof feature_flags === 'object') {
+                await db.appPrefs.put({ key: 'feature_flags', value: feature_flags });
             }
         });
 

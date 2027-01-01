@@ -28,6 +28,8 @@
         products: [],
         transactions: [],
         settings: Object.assign({}, DEFAULT_SETTINGS, (global.__KASIR_BOOTSTRAP__ && global.__KASIR_BOOTSTRAP__.settings) || {}),
+        featureFlags: Object.assign({}, (global.__KASIR_BOOTSTRAP__ && global.__KASIR_BOOTSTRAP__.featureFlags) || {}),
+        adminFeatures: [],
         cart: [],               // [{ produkId, satuanBeliId, qtyBeli }]
         kasirSearch: '',
         kasirCatFilter: 'all',
@@ -178,13 +180,14 @@
     // Data & Sinkronisasi
     // =========================================================================
     async function loadLocalData() {
-        const [categories, units, products, transactions, pendingCount, savedSettings, savedLang] = await Promise.all([
+        const [categories, units, products, transactions, pendingCount, savedSettings, savedFlags, savedLang] = await Promise.all([
             db.categories.orderBy('nama').toArray(),
             db.units.toArray(),
             db.products.orderBy('nama').toArray(),
             db.transactions.orderBy('tanggal').reverse().toArray(),
             Sync.getPendingCount(),
             getPref('settings', null),
+            getPref('feature_flags', null),
             getPref('language', null)
         ]);
         state.categories = categories;
@@ -195,8 +198,39 @@
         if (savedSettings && typeof savedSettings === 'object') {
             state.settings = Object.assign({}, DEFAULT_SETTINGS, savedSettings);
         }
+        if (savedFlags && typeof savedFlags === 'object') {
+            state.featureFlags = Object.assign({}, state.featureFlags, savedFlags);
+        }
         if (savedLang) {
             setLang(savedLang);
+        }
+    }
+
+    function isFeatureEnabled(code) {
+        if (!code) return true;
+        return state.featureFlags[code] !== false;
+    }
+
+    function handleFeatureDisabledResponse(res) {
+        if (res && res.status === 403 && res.data && res.data.feature_disabled) {
+            if (res.data.feature_code) {
+                state.featureFlags[res.data.feature_code] = false;
+                setPref('feature_flags', state.featureFlags).catch(() => {});
+            }
+            openFeatureDisabledModal();
+            return true;
+        }
+        return false;
+    }
+
+    let aboutLogoClicks = 0;
+    let aboutLogoTimer = null;
+
+    function resetAboutLogoCounter() {
+        aboutLogoClicks = 0;
+        if (aboutLogoTimer) {
+            clearTimeout(aboutLogoTimer);
+            aboutLogoTimer = null;
         }
     }
 
@@ -755,6 +789,10 @@
     }
 
     async function handleCheckout(btn) {
+        if (!isFeatureEnabled('transaction_create')) {
+            openFeatureDisabledModal();
+            return;
+        }
         if (state.cart.length === 0) {
             showToast(t('err_cart_empty'), 'error');
             return;
@@ -828,8 +866,17 @@
         };
 
         await withButtonLoading(btn, async () => {
+            const res = await apiRequest('create_transaction', 'POST', txRecord);
+            if (handleFeatureDisabledResponse(res)) {
+                return;
+            }
+            if (!res.ok && !res.offline) {
+                showToast(res.message || t('err_generic'), 'error');
+                return;
+            }
+
             await db.transaction('rw', db.transactions, db.products, async () => {
-                await db.transactions.put(txRecord);
+                await db.transactions.put(res.data || txRecord);
                 for (const d of preparedItems) {
                     const p = await db.products.get(d.produk_id);
                     if (p) {
@@ -839,13 +886,11 @@
                 }
             });
 
-            const res = await apiRequest('create_transaction', 'POST', txRecord);
-            if (!res.ok) {
+            if (res.offline) {
                 await Sync.enqueue('transaction', 'create_transaction', txRecord);
                 showToast(t('tx_saved_offline'), 'info');
             } else {
                 if (res.data) {
-                    await db.transactions.put(res.data);
                     txRecord.nomor_nota = res.data.nomor_nota;
                 }
                 showToast(t('tx_saved_ok'), 'success');
@@ -1349,6 +1394,7 @@
     // Modals: CRUD, Struk, Pengaturan, Tentang Aplikasi
     // =========================================================================
     function closeModal() {
+        resetAboutLogoCounter();
         const mr = document.getElementById('modal-root');
         if (!mr) return;
         const overlay = mr.querySelector('.modal-overlay');
@@ -1669,8 +1715,130 @@
         `);
     }
 
+    function renderDevAttributionHtml() {
+        return `
+            <div class="about-dev-block">
+                <p class="about-dev-label">${escapeHtml(t('about_created_by'))}</p>
+                <p class="about-dev-name">Frankie Steinlie, S.Tr.Kom</p>
+                <p class="about-dev-org">Steinlie.tech &amp; Steinliejoki</p>
+                <a class="about-dev-email" href="mailto:frankie.steinlie@gmail.com">
+                    ${svg('mail', 13)}<span>frankie.steinlie@gmail.com</span>
+                </a>
+                <div class="about-dev-links">
+                    <a class="about-dev-link" href="https://frankie-steinlie.page.gd/" target="_blank" rel="noopener noreferrer">
+                        ${svg('globe', 13)}<span>${escapeHtml(t('about_meet_dev'))}</span>
+                    </a>
+                    <a class="about-dev-link" href="https://steinliejoki.page.gd/" target="_blank" rel="noopener noreferrer">
+                        ${svg('externalLink', 13)}<span>${escapeHtml(t('about_projects'))}</span>
+                    </a>
+                </div>
+            </div>
+        `;
+    }
+
+    function openFeatureDisabledModal() {
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('feature_disabled_title'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+            <div class="disabled-banner">
+                ${svg('lock', 18)}
+                <span>${escapeHtml(t('feature_disabled_desc'))}</span>
+            </div>
+            ${renderDevAttributionHtml()}
+            <button type="button" class="btn btn-primary btn-block" data-close-modal="1">${escapeHtml(t('receipt_done'))}</button>
+        `);
+    }
+
+    function openAdminLoginModal() {
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('admin_login_title'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+            <form id="form-admin-login" novalidate>
+                <div class="form-group">
+                    <label class="form-label" for="admin-login-pass">${escapeHtml(t('admin_password_label'))}</label>
+                    <input type="password" id="admin-login-pass" name="password" class="neu-input" autocomplete="current-password" placeholder="••••••">
+                </div>
+                <button type="submit" class="btn btn-primary btn-block">${svg('shield', 15)}<span>${escapeHtml(t('admin_login_btn'))}</span></button>
+            </form>
+        `);
+        document.getElementById('admin-login-pass')?.focus();
+    }
+
+    function openAdminPanelModal(features) {
+        const list = Array.isArray(features) && features.length ? features : state.adminFeatures;
+        state.adminFeatures = list;
+
+        const groupTitles = {
+            produk: t('tab_produk'),
+            kategori: t('tab_kategori'),
+            satuan: t('tab_satuan'),
+            transaksi: t('history_title'),
+            pengaturan: t('settings_title')
+        };
+
+        const grouped = {};
+        list.forEach((f) => {
+            const g = f.grup || 'lainnya';
+            if (!grouped[g]) grouped[g] = [];
+            grouped[g].push(f);
+        });
+
+        const groupsHtml = Object.entries(grouped).map(([grup, items]) => `
+            <div class="admin-group-title">${escapeHtml(groupTitles[grup] || grup)}</div>
+            <div class="admin-feat-list">
+                ${items.map((f) => `
+                    <div class="admin-feat-row">
+                        <span class="admin-feat-label">${escapeHtml(f.label)}</span>
+                        <label class="neu-switch" aria-label="${escapeHtml(f.label)}">
+                            <input type="checkbox" data-feat-toggle="${escapeHtml(f.kode)}" ${Number(f.aktif) === 1 ? 'checked' : ''}>
+                            <span class="neu-switch-track"></span>
+                        </label>
+                    </div>
+                `).join('')}
+            </div>
+        `).join('');
+
+        openModal(`
+            <div class="section-header">
+                <h3 class="section-title">${escapeHtml(t('admin_panel_title'))}</h3>
+                <button type="button" class="btn btn-icon btn-sm" data-close-modal="1">${svg('close', 16)}</button>
+            </div>
+
+            <div class="settings-btn-row" style="margin-bottom:8px;">
+                <button type="button" class="btn btn-sm" data-action="admin-enable-all">${escapeHtml(t('admin_enable_all'))}</button>
+                <button type="button" class="btn btn-sm btn-danger" data-action="admin-disable-all">${escapeHtml(t('admin_disable_all'))}</button>
+            </div>
+
+            ${groupsHtml}
+
+            <button type="button" class="btn btn-primary btn-block" data-action="admin-save-features" style="margin:14px 0;">
+                ${svg('check', 15)}<span>${escapeHtml(t('admin_save_features'))}</span>
+            </button>
+
+            <form id="form-admin-password" novalidate style="padding-top:12px; border-top:1px solid var(--border); margin-bottom:10px;">
+                <div class="admin-group-title" style="margin-top:0;">${escapeHtml(t('admin_change_pass_title'))}</div>
+                <div class="form-group">
+                    <label class="form-label" for="admin-old-pass">${escapeHtml(t('admin_old_pass'))}</label>
+                    <input type="password" id="admin-old-pass" name="old_password" class="neu-input" autocomplete="current-password">
+                </div>
+                <div class="form-group">
+                    <label class="form-label" for="admin-new-pass">${escapeHtml(t('admin_new_pass'))}</label>
+                    <input type="password" id="admin-new-pass" name="new_password" class="neu-input" autocomplete="new-password">
+                </div>
+                <button type="submit" class="btn btn-block">${escapeHtml(t('admin_pass_save_btn'))}</button>
+            </form>
+
+            <button type="button" class="btn btn-danger btn-block" data-action="admin-logout">${escapeHtml(t('admin_logout_btn'))}</button>
+        `);
+    }
+
     function openAboutModal() {
         const s = state.settings;
+        resetAboutLogoCounter();
         openModal(`
             <div class="section-header">
                 <h3 class="section-title">${escapeHtml(t('about_title'))}</h3>
@@ -1678,13 +1846,15 @@
             </div>
 
             <div class="settings-logo-box" style="margin-bottom:12px;">
-                <img class="settings-logo-preview" src="${escapeHtml(s.app_logo_url || 'icons/icon.png')}" alt="Logo">
+                <img id="about-secret-logo" class="settings-logo-preview" src="${escapeHtml(s.app_logo_url || 'icons/icon.png')}" alt="Logo" style="cursor:pointer;">
                 <div>
                     <div style="font-size:15px; font-weight:700; color:var(--text-primary);">${escapeHtml(s.app_name || 'Kasir Heidy')}</div>
                     <div class="item-meta">${escapeHtml(s.app_subtitle || 'Aplikasi Kasir Offline-First')}</div>
                     <span class="badge" style="margin-top:4px;">${escapeHtml(t('about_version'))} ${escapeHtml(APP_VERSION)}</span>
                 </div>
             </div>
+
+            ${renderDevAttributionHtml()}
 
             <p style="margin:0 0 12px; color:var(--text-secondary); line-height:1.5;">
                 ${escapeHtml(t('about_desc'))}
@@ -1745,6 +1915,10 @@
     }
 
     async function handleUploadLogo(btn) {
+        if (!isFeatureEnabled('settings_edit')) {
+            openFeatureDisabledModal();
+            return;
+        }
         const fileInput = document.getElementById('settings-logo-file');
         const file = fileInput && fileInput.files ? fileInput.files[0] : null;
         if (!file) {
@@ -1756,6 +1930,9 @@
         fd.append('logo', file);
         await withButtonLoading(btn, async () => {
             const res = await apiUpload('upload_logo', fd);
+            if (handleFeatureDisabledResponse(res)) {
+                return;
+            }
             if (!res.ok || !res.data) {
                 showToast(res.message || t('err_logo_upload'), 'error');
                 return;
@@ -1770,8 +1947,15 @@
     }
 
     async function handleResetLogo(btn) {
+        if (!isFeatureEnabled('settings_edit')) {
+            openFeatureDisabledModal();
+            return;
+        }
         await withButtonLoading(btn, async () => {
             const res = await apiRequest('reset_logo', 'POST', {});
+            if (handleFeatureDisabledResponse(res)) {
+                return;
+            }
             if (!res.ok || !res.data) {
                 showToast(res.message || t('err_logo_upload'), 'error');
                 return;
@@ -1946,6 +2130,19 @@
                 return;
             }
 
+            if (e.target.closest('#about-secret-logo')) {
+                aboutLogoClicks += 1;
+                if (aboutLogoTimer) clearTimeout(aboutLogoTimer);
+                aboutLogoTimer = setTimeout(resetAboutLogoCounter, 4000);
+                if (aboutLogoClicks === 4) {
+                    showToast(t('admin_tap_once_more'), 'info');
+                } else if (aboutLogoClicks >= 5) {
+                    resetAboutLogoCounter();
+                    openAdminLoginModal();
+                }
+                return;
+            }
+
             const actionBtn = e.target.closest('[data-action]');
             if (actionBtn) {
                 const act = actionBtn.getAttribute('data-action');
@@ -1966,6 +2163,48 @@
                 else if (act === 'sync-now') syncNow(false);
                 else if (act === 'clear-cart') { state.cart = []; renderApp(); }
                 else if (act === 'checkout') handleCheckout(actionBtn);
+                else if (act === 'admin-enable-all') {
+                    document.querySelectorAll('[data-feat-toggle]').forEach((cb) => { cb.checked = true; });
+                }
+                else if (act === 'admin-disable-all') {
+                    document.querySelectorAll('[data-feat-toggle]').forEach((cb) => { cb.checked = false; });
+                }
+                else if (act === 'admin-save-features') {
+                    const flags = {};
+                    document.querySelectorAll('[data-feat-toggle]').forEach((cb) => {
+                        flags[cb.getAttribute('data-feat-toggle')] = cb.checked;
+                    });
+                    await withButtonLoading(actionBtn, async () => {
+                        const res = await apiRequest('admin_save_features', 'POST', { flags });
+                        if (res.offline || res.serverDown) {
+                            showToast(t('admin_offline_err'), 'error');
+                            return;
+                        }
+                        if (res.status === 401) {
+                            showToast(res.message || t('err_generic'), 'error');
+                            openAdminLoginModal();
+                            return;
+                        }
+                        if (!res.ok) {
+                            showToast(res.message || t('err_generic'), 'error');
+                            return;
+                        }
+                        if (res.data && res.data.feature_flags) {
+                            state.featureFlags = res.data.feature_flags;
+                            await setPref('feature_flags', state.featureFlags);
+                        }
+                        if (res.data && Array.isArray(res.data.features)) {
+                            state.adminFeatures = res.data.features;
+                        }
+                        showToast(t('admin_features_saved'), 'success');
+                    });
+                }
+                else if (act === 'admin-logout') {
+                    await withButtonLoading(actionBtn, async () => {
+                        await apiRequest('admin_logout', 'POST', {});
+                        closeModal();
+                    });
+                }
                 return;
             }
 
@@ -2026,6 +2265,11 @@
             const openFormBtn = e.target.closest('[data-open-form]');
             if (openFormBtn) {
                 const type = openFormBtn.getAttribute('data-open-form');
+                const createCode = type === 'kategori' ? 'category_create' : (type === 'satuan' ? 'unit_create' : 'product_create');
+                if (!isFeatureEnabled(createCode)) {
+                    openFeatureDisabledModal();
+                    return;
+                }
                 if (type === 'kategori') openKategoriModal();
                 else if (type === 'satuan') openSatuanModal();
                 else openProdukModal();
@@ -2034,18 +2278,30 @@
 
             const editKat = e.target.closest('[data-edit-kategori]');
             if (editKat) {
+                if (!isFeatureEnabled('category_edit')) {
+                    openFeatureDisabledModal();
+                    return;
+                }
                 openKategoriModal(state.categories.find((c) => c.id === editKat.getAttribute('data-edit-kategori')));
                 return;
             }
 
             const editSat = e.target.closest('[data-edit-satuan]');
             if (editSat) {
+                if (!isFeatureEnabled('unit_edit')) {
+                    openFeatureDisabledModal();
+                    return;
+                }
                 openSatuanModal(state.units.find((u) => u.id === editSat.getAttribute('data-edit-satuan')));
                 return;
             }
 
             const addStockBtn = e.target.closest('[data-add-stock]');
             if (addStockBtn) {
+                if (!isFeatureEnabled('product_restock')) {
+                    openFeatureDisabledModal();
+                    return;
+                }
                 openAddStockModal(state.products.find((p) => p.id === addStockBtn.getAttribute('data-add-stock')));
                 return;
             }
@@ -2064,14 +2320,24 @@
 
             const editPrd = e.target.closest('[data-edit-produk]');
             if (editPrd) {
+                if (!isFeatureEnabled('product_edit')) {
+                    openFeatureDisabledModal();
+                    return;
+                }
                 openProdukModal(state.products.find((p) => p.id === editPrd.getAttribute('data-edit-produk')));
                 return;
             }
 
             const delBtn = e.target.closest('[data-del-entity]');
             if (delBtn) {
+                const entity = delBtn.getAttribute('data-del-entity');
+                const delCode = entity === 'category' ? 'category_delete' : (entity === 'unit' ? 'unit_delete' : 'product_delete');
+                if (!isFeatureEnabled(delCode)) {
+                    openFeatureDisabledModal();
+                    return;
+                }
                 openDeleteConfirmModal(
-                    delBtn.getAttribute('data-del-entity'),
+                    entity,
                     delBtn.getAttribute('data-del-id'),
                     delBtn.getAttribute('data-del-name')
                 );
@@ -2086,6 +2352,9 @@
                     const tableMap = { category: 'categories', unit: 'units', product: 'products' };
                     const actionMap = { category: 'delete_category', unit: 'delete_unit', product: 'delete_product' };
                     const res = await apiRequest(actionMap[entity], 'POST', { id });
+                    if (handleFeatureDisabledResponse(res)) {
+                        return;
+                    }
                     if (!res.ok && !res.offline) {
                         showToast(res.message || t('err_generic'), 'error');
                         return;
@@ -2113,6 +2382,10 @@
 
             const printBtn = e.target.closest('[data-print-paper]');
             if (printBtn && global.__LAST_RECEIPT_TX__) {
+                if (!isFeatureEnabled('receipt_print')) {
+                    openFeatureDisabledModal();
+                    return;
+                }
                 printStruk(global.__LAST_RECEIPT_TX__, printBtn.getAttribute('data-print-paper'), state.settings);
                 return;
             }
@@ -2212,7 +2485,7 @@
         document.addEventListener('submit', async (e) => {
             const form = e.target;
             const formId = form && form.getAttribute ? form.getAttribute('id') : '';
-            if (!['form-kategori', 'form-satuan', 'form-produk', 'form-add-stock', 'form-settings'].includes(formId)) return;
+            if (!['form-kategori', 'form-satuan', 'form-produk', 'form-add-stock', 'form-settings', 'form-admin-login', 'form-admin-password'].includes(formId)) return;
             e.preventDefault();
             clearFormErrors(form);
 
@@ -2232,6 +2505,9 @@
                 };
                 await withButtonLoading(submitBtn, async () => {
                     const res = await apiRequest('save_category', 'POST', record);
+                    if (handleFeatureDisabledResponse(res)) {
+                        return;
+                    }
                     if (!res.ok && !res.offline) {
                         if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
                         showToast(res.message || t('err_generic'), 'error');
@@ -2266,6 +2542,9 @@
                 };
                 await withButtonLoading(submitBtn, async () => {
                     const res = await apiRequest('save_unit', 'POST', record);
+                    if (handleFeatureDisabledResponse(res)) {
+                        return;
+                    }
                     if (!res.ok && !res.offline) {
                         if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
                         showToast(res.message || t('err_generic'), 'error');
@@ -2315,6 +2594,9 @@
                 };
                 await withButtonLoading(submitBtn, async () => {
                     const res = await apiRequest('save_product', 'POST', record);
+                    if (handleFeatureDisabledResponse(res)) {
+                        return;
+                    }
                     if (!res.ok && !res.offline) {
                         if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
                         showToast(res.message || t('err_generic'), 'error');
@@ -2340,6 +2622,9 @@
                 const payload = { id: raw.id, qty_tambah: qtyTambah };
                 await withButtonLoading(submitBtn, async () => {
                     const res = await apiRequest('add_stock', 'POST', payload);
+                    if (handleFeatureDisabledResponse(res)) {
+                        return;
+                    }
                     if (!res.ok && !res.offline) {
                         if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
                         showToast(res.message || t('err_generic'), 'error');
@@ -2363,6 +2648,10 @@
                     renderApp();
                 });
             } else if (formId === 'form-settings') {
+                if (!isFeatureEnabled('settings_edit')) {
+                    openFeatureDisabledModal();
+                    return;
+                }
                 if (!raw.app_name.trim()) {
                     showFormErrors(form, { app_name: [t('err_app_name')] });
                     return;
@@ -2373,9 +2662,12 @@
                     receipt_footer: raw.receipt_footer.trim()
                 };
                 await withButtonLoading(submitBtn, async () => {
+                    const res = await apiRequest('save_settings', 'POST', payload);
+                    if (handleFeatureDisabledResponse(res)) {
+                        return;
+                    }
                     state.settings = Object.assign({}, state.settings, payload);
                     await setPref('settings', state.settings);
-                    const res = await apiRequest('save_settings', 'POST', payload);
                     if (!res.ok) {
                         await Sync.enqueue('settings', 'save_settings', payload);
                         showToast(t('settings_saved_offline'), 'info');
@@ -2386,6 +2678,60 @@
                     }
                     closeModal();
                     renderApp();
+                });
+            } else if (formId === 'form-admin-login') {
+                const password = String(raw.password || '');
+                if (!password) {
+                    showFormErrors(form, { password: [t('err_admin_pass_req')] });
+                    return;
+                }
+                await withButtonLoading(submitBtn, async () => {
+                    const res = await apiRequest('admin_login', 'POST', { password });
+                    if (res.offline || res.serverDown) {
+                        showToast(t('admin_offline_err'), 'error');
+                        return;
+                    }
+                    if (!res.ok) {
+                        showFormErrors(form, res.errors && Object.keys(res.errors).length ? res.errors : { password: [res.message || t('err_generic')] });
+                        return;
+                    }
+                    if (res.data && res.data.feature_flags) {
+                        state.featureFlags = res.data.feature_flags;
+                        await setPref('feature_flags', state.featureFlags);
+                    }
+                    openAdminPanelModal((res.data && res.data.features) || []);
+                });
+            } else if (formId === 'form-admin-password') {
+                const oldPass = String(raw.old_password || '');
+                const newPass = String(raw.new_password || '');
+                const errs = {};
+                if (!oldPass) errs.old_password = [t('err_admin_old_pass_req')];
+                if (newPass.length < 4) errs.new_password = [t('err_admin_new_pass_min')];
+                if (Object.keys(errs).length) {
+                    showFormErrors(form, errs);
+                    return;
+                }
+                await withButtonLoading(submitBtn, async () => {
+                    const res = await apiRequest('admin_change_password', 'POST', {
+                        old_password: oldPass,
+                        new_password: newPass
+                    });
+                    if (res.offline || res.serverDown) {
+                        showToast(t('admin_offline_err'), 'error');
+                        return;
+                    }
+                    if (res.status === 401) {
+                        showToast(res.message || t('err_generic'), 'error');
+                        openAdminLoginModal();
+                        return;
+                    }
+                    if (!res.ok) {
+                        if (res.errors && Object.keys(res.errors).length) showFormErrors(form, res.errors);
+                        showToast(res.message || t('err_generic'), 'error');
+                        return;
+                    }
+                    form.reset();
+                    showToast(t('admin_pass_saved'), 'success');
                 });
             }
         });

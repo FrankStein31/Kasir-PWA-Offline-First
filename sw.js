@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kasir-heidy-v120-nav-network-first';
+const CACHE_NAME = 'kasir-heidy-v122-admin-panel';
 
 const APP_SHELL_ASSETS = [
   './',

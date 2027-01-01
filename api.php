@@ -3,6 +3,16 @@ declare(strict_types=1);
 
 date_default_timezone_set('Asia/Jakarta');
 
+session_set_cookie_params([
+    'lifetime' => 86400,
+    'path' => '/',
+    'httponly' => true,
+    'samesite' => 'Lax',
+]);
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
 require_once __DIR__ . '/backend/config/app.php';
 require_once __DIR__ . '/backend/config/database.php';
 require_once __DIR__ . '/backend/helpers/ulid.php';

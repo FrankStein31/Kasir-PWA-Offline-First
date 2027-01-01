@@ -5,16 +5,18 @@ require_once __DIR__ . '/../repositories/kategori-repository.php';
 require_once __DIR__ . '/../repositories/satuan-repository.php';
 require_once __DIR__ . '/../repositories/produk-repository.php';
 require_once __DIR__ . '/../repositories/pengaturan-repository.php';
+require_once __DIR__ . '/../repositories/admin-repository.php';
 
 function serviceBootstrapData(PDO $pdo): array
 {
     return [
-        'app_version' => defined('APP_VERSION') ? APP_VERSION : '1.0.4',
+        'app_version' => defined('APP_VERSION') ? APP_VERSION : '1.0.7',
         'categories' => repoFindAllKategori($pdo),
         'units' => repoFindAllSatuan($pdo),
         'products' => repoFindAllProduk($pdo),
         'transactions' => repoFindRecentTransaksi($pdo, 150),
         'settings' => repoGetAllPengaturan($pdo),
+        'feature_flags' => repoGetFiturFlagsMap($pdo),
     ];
 }
 
